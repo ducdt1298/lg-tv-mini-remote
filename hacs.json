@@ -1,0 +1,6 @@
+{
+  "name": "LG TV mini remote",
+  "filename": "lg-tv-mini-remote.js",
+  "render_readme": true,
+  "homeassistant": "2025.1.0"
+}
