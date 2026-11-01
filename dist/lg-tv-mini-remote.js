@@ -25,7 +25,7 @@
  * active theme.
  */
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -59,50 +59,211 @@ const MAX_QUEUED = 3;
 const SWALLOW_MS = 600;
 
 /**
- * The keys, in the order a screen reader meets them: the arrows and OK as a
- * cross, then power, Home, volume and Back.
+ * The keys, in the order they are drawn and a screen reader meets them: the
+ * round pad of arrows and OK, then power, Home and Back down one column, then
+ * the volume rocker beside them.
  *
  * `button` is a webostv.button name, `service` a media_player service, and
  * `repeat` marks the keys that keep going while held.
  */
-const KEYS = [
+const PAD_KEYS = [
   { id: "up", icon: "mdi:chevron-up", label: "Up", button: "UP", repeat: true },
   { id: "left", icon: "mdi:chevron-left", label: "Left", button: "LEFT", repeat: true },
   { id: "ok", text: "OK", label: "OK", button: "ENTER" },
   { id: "right", icon: "mdi:chevron-right", label: "Right", button: "RIGHT", repeat: true },
   { id: "down", icon: "mdi:chevron-down", label: "Down", button: "DOWN", repeat: true },
+];
+
+const SIDE_KEYS = [
   { id: "power", icon: "mdi:power", label: "Turn on", power: true },
   { id: "home", icon: "mdi:home-outline", label: "Home", button: "HOME" },
-  { id: "volume_down", icon: "mdi:volume-minus", label: "Volume down", service: "volume_down", repeat: true },
-  { id: "volume_up", icon: "mdi:volume-plus", label: "Volume up", service: "volume_up", repeat: true },
   { id: "back", icon: "mdi:arrow-u-left-top", label: "Back", button: "BACK" },
 ];
+
+const VOLUME_KEYS = [
+  { id: "volume_up", icon: "mdi:plus", label: "Volume up", service: "volume_up", repeat: true },
+  { id: "volume_down", icon: "mdi:minus", label: "Volume down", service: "volume_down", repeat: true },
+];
+
+const KEYS = [...PAD_KEYS, ...SIDE_KEYS, ...VOLUME_KEYS];
 
 const STYLES = `
   :host { display: block; height: 100%; }
 
   ha-card {
     height: 100%;
-    padding: 12px;
+    padding: 16px;
     box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
   }
 
-  /* One grid for both halves, so a row of the cross and a row of the side
-     keys are always the same height. The empty fourth column is the gutter
-     between them: with the 8px gap on each side it is 16px wide.
+  /* The same heading as Home Assistant's own cards, so a remote with a name
+     lines up with the cards around it. */
+  .title {
+    font-size: var(--ha-card-header-font-size, 1.5rem);
+    font-weight: normal;
+    color: var(--ha-card-header-color, var(--primary-text-color));
+    margin: 0 0 -4px;
+    line-height: 1.2;
+  }
 
-     48px rows: big enough for a thumb, and with the padding and gaps three of
-     them come to exactly three rows of a sections view (3 x 56px + 2 x 8px). */
-  .pad {
-    height: 100%;
+  /* Laid out like the remote in the hand: the round pad on the left, and to
+     its right a column of power, Home and Back beside the volume rocker. */
+  .body {
+    display: flex;
+    gap: 16px;
+  }
+
+  /* The arrows and OK as the round pad of the real remote: a ring cut into
+     four quarters, with OK in the middle. It is pressed most and often blind,
+     so it gets the most room.
+
+     Each arrow is a square the size of the whole pad, clipped to its quarter.
+     The clip also decides hit-testing, so a touch lands on the quarter it is
+     drawn in, and the pad's own round overflow cuts off the corners. */
+  .dpad {
+    position: relative;
+    flex: none;
+    align-self: center;
+    width: 58%;
+    aspect-ratio: 1;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 1px solid var(--divider-color, #ccc);
+    overflow: hidden;
+    background: var(--card-background-color, #fff);
+  }
+
+  /* The cuts between the quarters, drawn over the arrows and never in the
+     way of a touch. They stop at OK's edge: OK is dimmed with the arrows
+     while the TV is off, and the cuts would show through it. */
+  .dpad::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    -webkit-mask: radial-gradient(circle closest-side, transparent 40%, #000 40%);
+    mask: radial-gradient(circle closest-side, transparent 40%, #000 40%);
+    --line: var(--divider-color, #ccc);
+    background:
+      linear-gradient(45deg, transparent calc(50% - 0.5px), var(--line) calc(50% - 0.5px),
+        var(--line) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
+      linear-gradient(-45deg, transparent calc(50% - 0.5px), var(--line) calc(50% - 0.5px),
+        var(--line) calc(50% + 0.5px), transparent calc(50% + 0.5px));
+  }
+
+  /* OK covers the inner 40%, so the ring is 30% of the pad wide and each
+     arrow's icon sits halfway across it: 15% in from the edge, less half the
+     30px icon. Percentage padding is taken from the pad's width. */
+  .dpad .arrow {
+    position: absolute;
+    inset: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    transition: background-color 90ms ease, opacity 120ms ease;
+    --mdc-icon-size: 30px;
+  }
+
+  .dpad .up {
+    clip-path: polygon(50% 50%, 0 0, 100% 0);
+    align-items: flex-start;
+    padding-top: calc(15% - 15px);
+  }
+
+  .dpad .right {
+    clip-path: polygon(50% 50%, 100% 0, 100% 100%);
+    justify-content: flex-end;
+    padding-right: calc(15% - 15px);
+  }
+
+  .dpad .down {
+    clip-path: polygon(50% 50%, 100% 100%, 0 100%);
+    align-items: flex-end;
+    padding-bottom: calc(15% - 15px);
+  }
+
+  .dpad .left {
+    clip-path: polygon(50% 50%, 0 100%, 0 0);
+    justify-content: flex-start;
+    padding-left: calc(15% - 15px);
+  }
+
+  .dpad .ok {
+    position: absolute;
+    z-index: 2;
+    inset: 30%;
+    border-radius: 50%;
+  }
+
+  /* A quarter of a ring that shrinks towards the middle reads as a glitch,
+     so a pressed arrow lights its quarter instead. */
+  .dpad .arrow:not(:disabled):active,
+  .dpad .arrow.flash {
+    transform: none;
+    filter: none;
+    background: color-mix(in srgb, var(--primary-text-color) 12%, transparent);
+  }
+
+  /* The focus ring would be clipped away with the rest of the square. */
+  .dpad .arrow:focus-visible {
+    outline: none;
+    background: color-mix(in srgb, var(--primary-color) 24%, transparent);
+  }
+
+  /* Two columns as tall as the pad: power, Home and Back as round keys down
+     the first, the volume rocker filling the second. */
+  .side {
+    flex: 1;
+    min-width: 0;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) 0 repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: repeat(3, minmax(48px, 1fr));
-    grid-template-areas:
-      ".    up   .     . power       home"
-      "left ok   right . volume_down volume_up"
-      ".    down .     . back        back";
     gap: 8px;
+  }
+
+  .side > button {
+    grid-column: 1;
+    border-radius: 999px;
+  }
+
+  /* One long key cut in two, + on top, like the rocker on the remote. */
+  .volume {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--divider-color, #ccc);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+
+  .volume button {
+    flex: 1;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    transition: background-color 90ms ease, opacity 120ms ease;
+  }
+
+  .volume .volume_down {
+    border-top: 1px solid var(--divider-color, #ccc);
+  }
+
+  /* Same as the arrows: half a capsule that shrinks reads as a glitch. */
+  .volume button:not(:disabled):active,
+  .volume button.flash {
+    transform: none;
+    filter: none;
+    background: color-mix(in srgb, var(--primary-text-color) 12%, transparent);
+  }
+
+  .volume button:focus-visible {
+    outline: none;
+    background: color-mix(in srgb, var(--primary-color) 24%, transparent);
   }
 
   button {
@@ -176,6 +337,21 @@ const STYLES = `
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Escape a value for interpolation into markup. */
+function esc(value) {
+  return String(value ?? "").replace(
+    /[&<>"']/g,
+    (character) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        "'": "&#39;",
+        '"': "&quot;",
+      })[character]
+  );
+}
+
 class LgTvMiniRemote extends HTMLElement {
   constructor() {
     super();
@@ -232,18 +408,17 @@ class LgTvMiniRemote extends HTMLElement {
   }
 
   getCardSize() {
-    return 4;
+    return this._config?.name ? 6 : 5;
   }
 
   /** Sizing for a sections view, where cards are placed on a 12-column grid. */
   getGridOptions() {
-    // Three rows of keys come to the height of three grid rows, so "auto"
-    // lands on the grid without stretching anything. Below nine columns the
-    // five keys of a row get too narrow to hit.
+    // "auto" takes the card's own height, so the keys are never stretched.
+    // Below nine columns the keys beside the pad get too narrow to hit.
     return { columns: 12, rows: "auto", min_columns: 9 };
   }
 
-  /** The visual editor: the only thing to choose is which TV. */
+  /** The visual editor: which TV, and an optional heading. */
   static getConfigForm() {
     return {
       schema: [
@@ -256,6 +431,7 @@ class LgTvMiniRemote extends HTMLElement {
             },
           },
         },
+        { name: "name", selector: { text: {} } },
       ],
     };
   }
@@ -285,10 +461,18 @@ class LgTvMiniRemote extends HTMLElement {
   _render() {
     this._release();
 
+    const { name } = this._config;
     this.shadowRoot.innerHTML = `<style>${STYLES}</style>
       <ha-card>
+        ${name ? `<h1 class="title">${esc(name)}</h1>` : ""}
         <div class="warning" role="alert" hidden></div>
-        <div class="pad">${KEYS.map((key) => this._key(key)).join("")}</div>
+        <div class="body">
+          <div class="dpad">${PAD_KEYS.map((key) => this._key(key)).join("")}</div>
+          <div class="side">
+            ${SIDE_KEYS.map((key) => this._key(key)).join("")}
+            <div class="volume">${VOLUME_KEYS.map((key) => this._key(key)).join("")}</div>
+          </div>
+        </div>
       </ha-card>`;
 
     this._nodes.clear();
@@ -306,9 +490,9 @@ class LgTvMiniRemote extends HTMLElement {
     // A real <button>, so it is reachable by keyboard and announced as a
     // button, and Enter and Space come for free. Everything interpolated here
     // is a constant from KEYS, never configuration.
-    return `<button type="button" class="${key.id}" data-key="${key.id}"
-      style="grid-area: ${key.id};" aria-label="${key.label}"
-      title="${key.label}">
+    const classes = key.icon && PAD_KEYS.includes(key) ? `arrow ${key.id}` : key.id;
+    return `<button type="button" class="${classes}" data-key="${key.id}"
+      aria-label="${key.label}" title="${key.label}">
       ${key.icon ? `<ha-icon icon="${key.icon}"></ha-icon>` : key.text}
     </button>`;
   }

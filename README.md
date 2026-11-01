@@ -13,9 +13,10 @@ dashboard, so it usually ends up on a dashboard of its own, one navigation away
 from the room the TV is in.
 
 Day to day, a TV that mostly runs apps is driven with ten keys. This card draws
-those and nothing else, three rows high, so the TV can sit in its room's view
-next to the lights and the air conditioner. For the rare key it leaves out, keep
-a full remote card on a dashboard of its own.
+those and nothing else, laid out the way they sit under your thumb on the real
+remote, so the TV can sit in its room's view next to the lights and the air
+conditioner. For the rare key it leaves out, keep a full remote card on a
+dashboard of its own.
 
 ## Requirements
 
@@ -80,17 +81,24 @@ loaded.
 ```yaml
 type: custom:lg-tv-mini-remote
 entity: media_player.living_room_tv
+name: LG TV
 ```
 
 | Option | Required | Description |
 | ------ | :------: | ----------- |
 | `type` | yes | `custom:lg-tv-mini-remote` |
 | `entity` | yes | The TV's `media_player`, from the LG webOS TV integration |
+| `name` | no | Card heading, in the same style as Home Assistant's own cards; omitted entirely when unset |
 
 That is all of it. The card can also be added and edited from the dashboard
 editor, which offers only webOS TVs to pick from.
 
 ## The keys
+
+They are laid out like the remote in the hand. On the left is the round pad: a
+ring cut into four arrows, with OK in the middle. Each arrow answers only to a
+touch inside its own quarter of the ring. To the right are power, Home and Back
+as round keys down one column, and beside them the volume rocker, + on top.
 
 | Key | Sends | Held down |
 | --- | ----- | --------- |
