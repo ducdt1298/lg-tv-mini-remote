@@ -31,7 +31,7 @@
  * active theme.
  */
 
-const VERSION = "1.4.0";
+const VERSION = "1.4.1";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -190,6 +190,13 @@ const VOLUME_KEYS = [
 ];
 
 const KEYS = [...PAD_KEYS, ...SIDE_KEYS, ...VOLUME_KEYS];
+
+// Apps, by the app_id the TV reports, that take no scrolling from the
+// pointer and are moved about with the arrow keys only. The TV's own YouTube
+// is one: the home screen scrolls under two fingers, YouTube does not move. In
+// these, a two-finger stroke presses an arrow key per scroll step instead.
+// The card's arrow_scroll_apps option adds more.
+const ARROW_SCROLL_APPS = ["youtube.leanback.v4"];
 
 // The keys along the bottom of the air mouse's sheet, left to right: what is
 // still wanted while pointing, without going back to the card.
@@ -775,6 +782,16 @@ class LgTvMiniRemote extends HTMLElement {
       throw new Error(
         "entity is required and must be the TV's media_player from the LG " +
           "webOS TV integration, for example media_player.living_room_tv."
+      );
+    }
+
+    const extra = config.arrow_scroll_apps;
+    if (
+      extra !== undefined &&
+      (!Array.isArray(extra) || extra.some((app) => typeof app !== "string"))
+    ) {
+      throw new Error(
+        "arrow_scroll_apps must be a list of app ids, for example [netflix]."
       );
     }
 
@@ -1530,8 +1547,36 @@ class LgTvMiniRemote extends HTMLElement {
       if (!dx && !dy) continue;
       travel.x -= dx;
       travel.y -= dy;
+      if (kind === "scroll" && this._scrollsByArrows()) {
+        this._scrollByArrows(dx, dy);
+        continue;
+      }
       this._sendPointer({ type: `${BACKEND}/${kind}`, dx: clamp(dx), dy: clamp(dy) });
     }
+  }
+
+  /** Whether the app in front ignores scrolling and wants the arrow keys. */
+  _scrollsByArrows() {
+    const app = this._hass?.states?.[this._config.entity]?.attributes?.app_id;
+    if (!app) return false;
+    return [...ARROW_SCROLL_APPS, ...(this._config.arrow_scroll_apps ?? [])].includes(app);
+  }
+
+  /**
+   * Scroll steps as arrow key presses, for an app that takes no scrolling.
+   *
+   * Two fingers moving up pull what is on screen up, as a page does on the
+   * phone, and show what lies below: in a key-driven app that is Down. The
+   * presses go through the same queue as the card's own arrow keys, which
+   * drops them rather than let a slow TV fall behind the fingers.
+   */
+  _scrollByArrows(dx, dy) {
+    const byId = (id) => PAD_KEYS.find((key) => key.id === id);
+    const presses = [
+      ...Array(Math.abs(dy)).fill(byId(dy < 0 ? "down" : "up")),
+      ...Array(Math.abs(dx)).fill(byId(dx < 0 ? "right" : "left")),
+    ];
+    for (const key of presses) this._press(key, this._surface, "selection");
   }
 
   /** Forget travel not yet sent: the stroke it belonged to is over. */

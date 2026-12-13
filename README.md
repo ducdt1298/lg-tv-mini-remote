@@ -98,6 +98,7 @@ name: LG TV
 | `type` | yes | `custom:lg-tv-mini-remote` |
 | `entity` | yes | The TV's `media_player`, from the LG webOS TV integration |
 | `name` | no | Card heading, in the same style as Home Assistant's own cards; omitted entirely when unset |
+| `arrow_scroll_apps` | no | More apps, by the `app_id` the TV's media player reports, where two fingers press the arrow keys instead of scrolling; see [the touchpad](#the-touchpad). YouTube is in the list already |
 
 That is all of it. The card can also be added and edited from the dashboard
 editor, which offers only webOS TVs to pick from.
@@ -159,7 +160,15 @@ for the TV's pointer, the one the Magic Remote moves. It works like a laptop's:
 | ------- | --------- |
 | Drag one finger | Moves the pointer. A slow stroke moves it little, for aiming at a small target; a fast one sends it across the screen. |
 | Tap | Clicks where the pointer is. |
-| Drag two fingers | Scrolls what is under the pointer, which follows the fingers as a page does on the phone. |
+| Drag two fingers | Scrolls what is under the pointer, which follows the fingers as a page does on the phone. In apps that take no scrolling, it presses the arrow keys instead (below). |
+
+Some TV apps ignore scrolling from the pointer and are moved about with the
+arrow keys only. The TV's YouTube is one: the home screen scrolls under two
+fingers, YouTube does not move. While such an app is in front, by the
+`app_id` the TV reports, two fingers press an arrow key per scroll step
+instead, so a swipe up moves down a row. YouTube is known; add others with
+`arrow_scroll_apps`, reading the app's id from the TV's media player
+attributes (**Developer tools → States**) while it is open.
 
 Unlike the keys, the touchpad acts from the first touch, so the page cannot be
 scrolled from it: scroll from the keys or around the card instead. While the TV
