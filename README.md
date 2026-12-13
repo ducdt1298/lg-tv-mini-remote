@@ -171,19 +171,27 @@ each finger while it is down.
 
 Until it is first touched on a device, the gestures, and on a phone the air
 mouse, are spelled out over its middle. The first touch fades them out, and
-the browser remembers: they do not come back on that device. To see them again, remove
-`lg-tv-mini-remote:touchpad-guide-seen` from the site's local storage. The
-words are in Vietnamese when Home Assistant is, and in English otherwise.
+the browser remembers: they do not come back on that device. To see them
+again, remove `lg-tv-mini-remote:touchpad-guide-seen` from the site's local
+storage.
+
+The touchpad's words follow the language of whoever is signed in to Home
+Assistant (**Profile → Language**). They are in Vietnamese for someone who has
+chosen Vietnamese, and in English for every other language. A guest who reads
+English needs nothing set up beyond their own account in English. The rest of
+the card has no words to translate: key names, read out by screen readers and
+shown on hover, and its messages are in English.
 
 <img src="docs/touchpad-guide.png" width="390" alt="The card on a device that has not touched the touchpad yet, with the gestures and the air mouse spelled out over it">
 
 ### Air mouse
 
-On a phone or tablet, the touchpad has an **Air mouse** switch in its top
-right corner. While it is on, the pointer follows where the phone points, like
-the Magic Remote: hold the phone like a remote, screen up and its top towards
-the TV, then turn it left and right and tilt it up and down. A slow turn aims;
-a quick one crosses the screen.
+On a phone or tablet, an **Air mouse** switch runs the width of the card under
+the touchpad, as tall as the keys and where the thumb rests when the phone is
+held in one hand. While it is on, the pointer follows where the phone points,
+like the Magic Remote: hold the phone like a remote, screen up and its top
+towards the TV, then turn it left and right and tilt it up and down. A slow
+turn aims; a quick one crosses the screen.
 
 - **Tap the touchpad to click.** While a finger is on the touchpad the pointer
   stops following the phone, and for a moment after it lifts, so a tap clicks

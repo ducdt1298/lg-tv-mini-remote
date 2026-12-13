@@ -31,7 +31,7 @@
  * active theme.
  */
 
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -554,26 +554,23 @@ const STYLES = `
     }
   }
 
-  /* The air mouse's switch, in the corner opposite the label and above the
-     guide. It is a key of its own, so it neither moves nor clicks the
-     pointer; the touchpad ignores touches that start on it. */
-  .surface .air {
-    position: absolute;
-    z-index: 1;
-    top: 6px;
-    right: 6px;
-    height: 32px;
-    padding: 0 12px 0 8px;
-    gap: 6px;
+  /* The air mouse's switch: a key as wide as the card under the touchpad, as
+     tall as the round keys, where the thumb rests when the phone is held in
+     one hand. It is turned on and off often, so it is the easiest key on the
+     card to hit, not a small chip in a corner. Closer to the touchpad than
+     the card's usual gap, as the two work together. */
+  .air {
+    height: 48px;
+    margin-top: -8px;
+    gap: 8px;
     border-radius: 999px;
-    font-size: 0.8rem;
-    background: var(--card-background-color, #fff);
-    --mdc-icon-size: 18px;
+    font-size: 0.95rem;
+    --mdc-icon-size: 22px;
   }
 
   /* On: the switch is filled, and the touchpad's edge takes the same colour,
      so a pointer that follows the phone is never a surprise. */
-  .surface .air.on {
+  .air.on {
     background: var(--primary-color);
     border-color: var(--primary-color);
     color: var(--text-primary-color, #fff);
@@ -701,8 +698,10 @@ class LgTvMiniRemote extends HTMLElement {
   }
 
   getCardSize() {
-    // The touchpad is about five rows of 50 pixels on a phone.
-    return (this._config?.name ? 6 : 5) + (this._touchpad ? 5 : 0);
+    // The touchpad is about five rows of 50 pixels on a phone, and the air
+    // mouse's switch under it one more.
+    const touchpad = this._touchpad ? 5 + (this._airAvailable() ? 1 : 0) : 0;
+    return (this._config?.name ? 6 : 5) + touchpad;
   }
 
   /** Sizing for a sections view, where cards are placed on a 12-column grid. */
@@ -789,9 +788,9 @@ class LgTvMiniRemote extends HTMLElement {
   }
 
   /**
-   * The touchpad: the label in one corner, the air mouse's switch in the
-   * other where the phone has the sensors for it, and the guide over it while
-   * this device has not touched it yet. Every word here is a constant.
+   * The touchpad: the label in its corner, the guide over it while this
+   * device has not touched it yet, and under it the air mouse's switch where
+   * the phone has the sensors for it. Every word here is a constant.
    */
   _surfaceMarkup() {
     const text = this._text();
@@ -815,8 +814,8 @@ class LgTvMiniRemote extends HTMLElement {
         title="${text.move}. ${text.click}. ${text.scroll}.">
       <div class="label"><ha-icon icon="mdi:gesture-swipe"></ha-icon>${text.label}</div>
       ${guide}
-      ${airSwitch}
-    </div>`;
+    </div>
+    ${airSwitch}`;
   }
 
   /**
@@ -904,11 +903,11 @@ class LgTvMiniRemote extends HTMLElement {
       node.disabled = key.power ? !exists : !on;
     }
 
-    // The touchpad is dimmed and inert with the keys, and a stroke the TV
-    // went off under ends there.
+    // The touchpad and the air mouse's switch are dimmed and inert with the
+    // keys, and a stroke the TV went off under ends there.
     if (this._surface) {
       this._surface.classList.toggle("off", !on);
-      const air = this._surface.querySelector(".air");
+      const air = this.shadowRoot.querySelector(".air");
       if (air) air.disabled = !on;
       if (!on) {
         this._endStroke();
@@ -1069,8 +1068,6 @@ class LgTvMiniRemote extends HTMLElement {
     surface.addEventListener("pointerdown", (ev) => {
       if (ev.pointerType === "mouse" && ev.button !== 0) return;
       if (!this._isOn()) return;
-      // The air mouse's switch sits on the touchpad but is a key of its own.
-      if (ev.composedPath().some((node) => node.classList?.contains("air"))) return;
       // Every move of this finger comes here, even past the touchpad's edge.
       surface.setPointerCapture(ev.pointerId);
       this._dismissGuide(surface);
@@ -1214,7 +1211,7 @@ class LgTvMiniRemote extends HTMLElement {
   }
 
   _airOn() {
-    const button = this._surface?.querySelector(".air");
+    const button = this.shadowRoot.querySelector(".air");
     if (!button || this._air) return;
 
     this._air = {
@@ -1253,7 +1250,7 @@ class LgTvMiniRemote extends HTMLElement {
     window.removeEventListener("deviceorientation", this._onOrientation);
     document.removeEventListener("visibilitychange", this._onVisibility);
 
-    const button = this._surface?.querySelector(".air");
+    const button = this.shadowRoot.querySelector(".air");
     button?.classList.remove("on");
     button?.setAttribute("aria-pressed", "false");
     this._surface?.classList.remove("air-on");
