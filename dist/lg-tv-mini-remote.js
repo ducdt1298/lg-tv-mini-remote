@@ -31,7 +31,7 @@
  * active theme.
  */
 
-const VERSION = "1.4.1";
+const VERSION = "1.5.0";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -87,6 +87,26 @@ const SPEED_FULL = 0.95;
 // each step, so one step per pixel would fling the page.
 const SCROLL_PX = 120;
 
+// The strip down the touchpad's right edge, for the thumb of the hand that
+// holds the phone. It presses the arrow keys rather than scrolling, because
+// many TV apps, YouTube among them, take no scrolling from the pointer and
+// move with the arrow keys only.
+//
+// It works like a spring-loaded joystick: pushed past STRIP_DEAD pixels from
+// where the thumb landed, it presses Down (or Up) at once, then again and
+// again for as long as it is held there. The further the push, the faster:
+// from one press every STRIP_SLOW_MS to one every STRIP_FAST_MS, reached at
+// STRIP_FULL pixels. Let go, or bring the thumb back, and it stops. So a nudge
+// is one step, and a long list is one held push.
+//
+// The fastest is two and a half presses a second. A TV app moves its focus no
+// faster than its own animation allows, YouTube's included, so presses beyond
+// that only pile up without moving the TV any quicker.
+const STRIP_DEAD = 12;
+const STRIP_FULL = 90;
+const STRIP_SLOW_MS = 900;
+const STRIP_FAST_MS = 400;
+
 // Pointer traffic waits while the connection to Home Assistant still has more
 // than this many bytes unsent. A slow link then carries fewer, larger moves
 // instead of a backlog that keeps the pointer going after the finger stops.
@@ -136,7 +156,7 @@ const TOUCHPAD_TEXT = {
     label: "Touchpad",
     move: "Drag one finger to move the pointer",
     click: "Tap to click",
-    scroll: "Drag two fingers to scroll",
+    scroll: "Right strip: up and down · Two fingers: scroll",
     air: "Air mouse",
     airGuide: "Air mouse: point the phone at the TV",
     airDenied: "Motion sensor access was not allowed",
@@ -148,7 +168,7 @@ const TOUCHPAD_TEXT = {
     label: "Touchpad",
     move: "Kéo một ngón để di chuột",
     click: "Chạm để click",
-    scroll: "Kéo hai ngón để cuộn",
+    scroll: "Thanh bên phải: lên xuống · Hai ngón: cuộn",
     air: "Chuột bay",
     airGuide: "Chuột bay: chỉ điện thoại về phía TV",
     airDenied: "Chưa được cấp quyền cảm biến chuyển động",
@@ -190,13 +210,6 @@ const VOLUME_KEYS = [
 ];
 
 const KEYS = [...PAD_KEYS, ...SIDE_KEYS, ...VOLUME_KEYS];
-
-// Apps, by the app_id the TV reports, that take no scrolling from the
-// pointer and are moved about with the arrow keys only. The TV's own YouTube
-// is one: the home screen scrolls under two fingers, YouTube does not move. In
-// these, a two-finger stroke presses an arrow key per scroll step instead.
-// The card's arrow_scroll_apps option adds more.
-const ARROW_SCROLL_APPS = ["youtube.leanback.v4"];
 
 // The keys along the bottom of the air mouse's sheet, left to right: what is
 // still wanted while pointing, without going back to the card.
@@ -487,9 +500,18 @@ const STYLES = `
       var(--secondary-background-color, transparent));
   }
 
-  /* Dimmed and inert with the keys while the TV is off. */
+  /* Dimmed and inert with the keys while the TV is off, and out of the way
+     entirely: touches go through it, strip and switch included, to the page
+     behind, so a thumb that lands on it scrolls the dashboard as anywhere
+     else. */
   .surface.off {
     opacity: 0.4;
+    touch-action: auto;
+  }
+
+  .surface.off,
+  .surface.off * {
+    pointer-events: none;
   }
 
   /* What the area is, in its corner, once the guide has gone, on the
@@ -516,8 +538,10 @@ const STYLES = `
   }
 
   /* The gestures, over the middle until the first touch on this device. */
+  /* Over the strip too: it goes at the first touch anyway. */
   .guide {
     position: absolute;
+    z-index: 2;
     inset: 0;
     display: flex;
     align-items: center;
@@ -562,6 +586,65 @@ const STYLES = `
     animation: finger-in 120ms ease-out;
   }
 
+  /* The strip: a track down the touchpad's right edge, where the thumb of the
+     hand holding the phone reaches. Dragging along it presses Down, or Up,
+     once per step; its grip follows the thumb and springs back to the middle
+     when let go. */
+  /* What reacts to the thumb is 40px wide; what is drawn, the track below, is
+     a slimmer 24px down its middle, so the strip takes little of the
+     touchpad's look and none of its reach. */
+  .strip {
+    position: absolute;
+    z-index: 1;
+    /* The whole height of the touchpad, inset as far as the side. */
+    top: 8px;
+    bottom: 8px;
+    right: 4px;
+    width: 40px;
+  }
+
+  .strip::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 8px;
+    right: 8px;
+    border-radius: 12px;
+    /* Solid, so the touchpad's dots stop at its edge. */
+    background: color-mix(in srgb, var(--primary-text-color) 12%,
+      var(--secondary-background-color, #f0f0f0));
+  }
+
+  .strip-thumb {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    top: 50%;
+    height: 48px;
+    margin-top: -24px;
+    border-radius: 10px;
+    background: var(--card-background-color, #fff);
+    border: 1px solid var(--divider-color, #ccc);
+    box-sizing: border-box;
+    transition: transform 200ms ease;
+  }
+
+  /* A line across the grip, like the ridges of a wheel. */
+  .strip-thumb::after {
+    content: "";
+    position: absolute;
+    left: 25%;
+    right: 25%;
+    top: 50%;
+    border-top: 2px solid var(--secondary-text-color);
+    border-radius: 1px;
+  }
+
+  .strip.dragging .strip-thumb {
+    transition: none;
+  }
+
   @keyframes finger-in {
     from {
       opacity: 0;
@@ -569,17 +652,20 @@ const STYLES = `
     }
   }
 
-  /* The air mouse's switch: a key as wide as the card under the touchpad, as
-     tall as the round keys, where the thumb rests when the phone is held in
-     one hand. It is turned on and off often, so it is the easiest key on the
-     card to hit, not a small chip in a corner. Closer to the touchpad than
-     the card's usual gap, as the two work together. */
+  /* The air mouse's switch: a small round key in the touchpad's bottom left
+     corner, out of the way of strokes and of the strip on the right. Turning
+     the air mouse on opens its own full-screen sheet, so the switch is needed
+     once per use, not held. Above the guide, so it works from the start. The
+     touchpad ignores touches that start on it. */
   .air {
-    height: 48px;
-    margin-top: -8px;
-    gap: 8px;
-    border-radius: 999px;
-    font-size: 0.95rem;
+    position: absolute;
+    z-index: 3;
+    left: 8px;
+    bottom: 8px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--card-background-color, #fff);
     --mdc-icon-size: 22px;
   }
 
@@ -736,6 +822,8 @@ class LgTvMiniRemote extends HTMLElement {
     this._surface = null;
     // The fingers on the touchpad: pointerId -> where and when last seen.
     this._fingers = new Map();
+    // The thumb on a strip, or null: { id, strip, thumb, reach, ... }.
+    this._strip = null;
     // The stroke in progress, from the first finger down to the last one up.
     this._stroke = null;
     // Pointer travel not yet sent, in the TV's pixels and in scroll steps.
@@ -785,16 +873,6 @@ class LgTvMiniRemote extends HTMLElement {
       );
     }
 
-    const extra = config.arrow_scroll_apps;
-    if (
-      extra !== undefined &&
-      (!Array.isArray(extra) || extra.some((app) => typeof app !== "string"))
-    ) {
-      throw new Error(
-        "arrow_scroll_apps must be a list of app ids, for example [netflix]."
-      );
-    }
-
     this._config = { ...config };
     this._render();
   }
@@ -813,10 +891,8 @@ class LgTvMiniRemote extends HTMLElement {
   }
 
   getCardSize() {
-    // The touchpad is about five rows of 50 pixels on a phone, and the air
-    // mouse's switch under it one more.
-    const touchpad = this._touchpad ? 5 + (this._airAvailable() ? 1 : 0) : 0;
-    return (this._config?.name ? 6 : 5) + touchpad;
+    // The touchpad is about five rows of 50 pixels on a phone.
+    return (this._config?.name ? 6 : 5) + (this._touchpad ? 5 : 0);
   }
 
   /** Sizing for a sections view, where cards are placed on a 12-column grid. */
@@ -937,16 +1013,18 @@ class LgTvMiniRemote extends HTMLElement {
           </div>
         </div>`;
     const airSwitch = air
-      ? `<button type="button" class="air" aria-pressed="false">
-          <ha-icon icon="mdi:cellphone-wireless"></ha-icon>${text.air}
+      ? `<button type="button" class="air" aria-pressed="false"
+          aria-label="${text.air}" title="${text.air}">
+          <ha-icon icon="mdi:cellphone-wireless"></ha-icon>
         </button>`
       : "";
     return `<div class="surface${guide ? " guided" : ""}"
         title="${text.move}. ${text.click}. ${text.scroll}.">
       <div class="label"><ha-icon icon="mdi:gesture-swipe"></ha-icon>${text.label}</div>
+      <div class="strip" aria-hidden="true"><div class="strip-thumb"></div></div>
       ${guide}
-    </div>
-    ${airSwitch}`;
+      ${airSwitch}
+    </div>`;
   }
 
   /**
@@ -970,7 +1048,7 @@ class LgTvMiniRemote extends HTMLElement {
           <ha-icon icon="mdi:close"></ha-icon>
         </button>
       </div>
-      <div class="surface sheet-pad"></div>
+      <div class="surface sheet-pad"><div class="strip" aria-hidden="true"><div class="strip-thumb"></div></div></div>
       <div class="sheet-keys">
         ${SHEET_KEYS.map((id) => this._sheetKey(KEYS.find((key) => key.id === id))).join("")}
       </div>
@@ -1200,8 +1278,9 @@ class LgTvMiniRemote extends HTMLElement {
 
     this._flash(node);
     // Home Assistant's companion apps turn this into a tap of the phone's
-    // vibration motor, so a press is felt even with eyes on the TV.
-    window.dispatchEvent(new CustomEvent("haptic", { detail: haptic }));
+    // vibration motor, so a press is felt even with eyes on the TV. A press
+    // that repeats one already felt passes no haptic.
+    if (haptic) window.dispatchEvent(new CustomEvent("haptic", { detail: haptic }));
 
     try {
       if (key.button) {
@@ -1243,10 +1322,19 @@ class LgTvMiniRemote extends HTMLElement {
     surface.addEventListener("pointerdown", (ev) => {
       if (ev.pointerType === "mouse" && ev.button !== 0) return;
       if (!this._isOn()) return;
+      // The air mouse's switch sits on the touchpad but is a key of its own.
+      // Checked before the capture below, which would take its click away.
+      if (ev.composedPath().some((node) => node.classList?.contains("air"))) return;
       // Every move of this finger comes here, even past the touchpad's edge.
       surface.setPointerCapture(ev.pointerId);
       this._dismissGuide(surface);
       this._airIdle();
+
+      const strip = ev.composedPath().find((node) => node.classList?.contains("strip"));
+      if (strip) {
+        if (!this._strip) this._startStrip(ev, strip);
+        return;
+      }
 
       // Measured at each touch: the page may have scrolled since the last.
       const box = surface.getBoundingClientRect();
@@ -1277,6 +1365,10 @@ class LgTvMiniRemote extends HTMLElement {
     });
 
     surface.addEventListener("pointermove", (ev) => {
+      if (this._strip?.id === ev.pointerId) {
+        this._moveStrip(ev);
+        return;
+      }
       const finger = this._fingers.get(ev.pointerId);
       const stroke = this._stroke;
       if (!finger || !stroke) return;
@@ -1313,6 +1405,10 @@ class LgTvMiniRemote extends HTMLElement {
     });
 
     const lift = (ev) => {
+      if (this._strip?.id === ev.pointerId) {
+        this._endStrip();
+        return;
+      }
       const finger = this._fingers.get(ev.pointerId);
       if (!finger) return;
       finger.dot.remove();
@@ -1336,7 +1432,14 @@ class LgTvMiniRemote extends HTMLElement {
 
     // touch-action: none should keep the page still on its own. Cancelling the
     // touch's moves as well covers a WebView that pans regardless.
-    surface.addEventListener("touchmove", (ev) => ev.preventDefault(), { passive: false });
+    surface.addEventListener(
+      "touchmove",
+      (ev) => {
+        // An off TV leaves the page its own scrolling.
+        if (this._isOn()) ev.preventDefault();
+      },
+      { passive: false }
+    );
     surface.addEventListener("contextmenu", (ev) => ev.preventDefault());
   }
 
@@ -1347,8 +1450,67 @@ class LgTvMiniRemote extends HTMLElement {
     finger.dot.style.transform = `translate(${x}px, ${y}px)`;
   }
 
+  /** A thumb lands on the strip. */
+  _startStrip(ev, strip) {
+    const thumb = strip.querySelector(".strip-thumb");
+    // How far the grip may follow before it reaches an end of the track.
+    const reach = Math.max(0, (strip.clientHeight - thumb.offsetHeight) / 2);
+    this._strip = { id: ev.pointerId, strip, thumb, reach, y0: ev.clientY, push: 0, dir: 0, timer: 0 };
+    strip.classList.add("dragging");
+  }
+
+  /**
+   * The thumb moves along the strip. Crossing into a push presses at once and
+   * starts the repeats; coming back inside STRIP_DEAD stops them. How fast
+   * they come is read at every press, so pushing further speeds them up
+   * while they run.
+   */
+  _moveStrip(ev) {
+    const drag = this._strip;
+    drag.push = ev.clientY - drag.y0;
+    const offset = Math.max(-drag.reach, Math.min(drag.reach, drag.push));
+    drag.thumb.style.transform = `translateY(${offset}px)`;
+
+    const dir = Math.abs(drag.push) < STRIP_DEAD ? 0 : Math.sign(drag.push);
+    if (dir === drag.dir) return;
+    drag.dir = dir;
+    clearTimeout(drag.timer);
+    drag.timer = 0;
+    if (dir) this._stripPress();
+  }
+
+  /**
+   * Press once in the direction the strip is pushed, and come back for the
+   * next press after a wait that shrinks as the push grows. The presses share
+   * the card's own queue, which drops them rather than let a slow TV fall
+   * behind. The strip does not vibrate the phone: the grip under the thumb
+   * and the TV itself show it took hold, and a tick per press was a rattle.
+   */
+  _stripPress() {
+    const drag = this._strip;
+    if (!drag || !drag.dir) return;
+    const key = PAD_KEYS.find((candidate) => candidate.id === (drag.dir > 0 ? "down" : "up"));
+    this._press(key, drag.strip, null);
+
+    const t = Math.min(1, (Math.abs(drag.push) - STRIP_DEAD) / (STRIP_FULL - STRIP_DEAD));
+    const wait = STRIP_SLOW_MS - (STRIP_SLOW_MS - STRIP_FAST_MS) * Math.max(0, t);
+    drag.timer = setTimeout(() => this._stripPress(), wait);
+  }
+
+  /** The thumb lifts: the presses stop and the grip springs back. */
+  _endStrip() {
+    const drag = this._strip;
+    if (!drag) return;
+    this._strip = null;
+    clearTimeout(drag.timer);
+    drag.strip.classList.remove("dragging");
+    drag.thumb.style.transform = "";
+    if (this._air) this._air.holdUntil = performance.now() + AIR_SETTLE_MS;
+  }
+
   /** Drop the stroke in progress, and whatever of it is not sent yet. */
   _endStroke() {
+    this._endStrip();
     for (const finger of this._fingers.values()) finger.dot.remove();
     this._fingers.clear();
     this._stroke = null;
@@ -1468,7 +1630,7 @@ class LgTvMiniRemote extends HTMLElement {
     if (!last) return;
     // A finger on the touchpad holds the pointer still, so a tap clicks where
     // the phone aimed; its own strokes still move the pointer.
-    if (this._fingers.size > 0 || now < air.holdUntil) return;
+    if (this._fingers.size > 0 || this._strip || now < air.holdUntil) return;
     if (Math.abs(ev.beta) > AIR_MAX_PITCH) return;
 
     let turn = ev.alpha - last.alpha;
@@ -1547,36 +1709,8 @@ class LgTvMiniRemote extends HTMLElement {
       if (!dx && !dy) continue;
       travel.x -= dx;
       travel.y -= dy;
-      if (kind === "scroll" && this._scrollsByArrows()) {
-        this._scrollByArrows(dx, dy);
-        continue;
-      }
       this._sendPointer({ type: `${BACKEND}/${kind}`, dx: clamp(dx), dy: clamp(dy) });
     }
-  }
-
-  /** Whether the app in front ignores scrolling and wants the arrow keys. */
-  _scrollsByArrows() {
-    const app = this._hass?.states?.[this._config.entity]?.attributes?.app_id;
-    if (!app) return false;
-    return [...ARROW_SCROLL_APPS, ...(this._config.arrow_scroll_apps ?? [])].includes(app);
-  }
-
-  /**
-   * Scroll steps as arrow key presses, for an app that takes no scrolling.
-   *
-   * Two fingers moving up pull what is on screen up, as a page does on the
-   * phone, and show what lies below: in a key-driven app that is Down. The
-   * presses go through the same queue as the card's own arrow keys, which
-   * drops them rather than let a slow TV fall behind the fingers.
-   */
-  _scrollByArrows(dx, dy) {
-    const byId = (id) => PAD_KEYS.find((key) => key.id === id);
-    const presses = [
-      ...Array(Math.abs(dy)).fill(byId(dy < 0 ? "down" : "up")),
-      ...Array(Math.abs(dx)).fill(byId(dx < 0 ? "right" : "left")),
-    ];
-    for (const key of presses) this._press(key, this._surface, "selection");
   }
 
   /** Forget travel not yet sent: the stroke it belonged to is over. */

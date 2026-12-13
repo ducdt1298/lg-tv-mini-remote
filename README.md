@@ -98,7 +98,6 @@ name: LG TV
 | `type` | yes | `custom:lg-tv-mini-remote` |
 | `entity` | yes | The TV's `media_player`, from the LG webOS TV integration |
 | `name` | no | Card heading, in the same style as Home Assistant's own cards; omitted entirely when unset |
-| `arrow_scroll_apps` | no | More apps, by the `app_id` the TV's media player reports, where two fingers press the arrow keys instead of scrolling; see [the touchpad](#the-touchpad). YouTube is in the list already |
 
 That is all of it. The card can also be added and edited from the dashboard
 editor, which offers only webOS TVs to pick from.
@@ -160,19 +159,20 @@ for the TV's pointer, the one the Magic Remote moves. It works like a laptop's:
 | ------- | --------- |
 | Drag one finger | Moves the pointer. A slow stroke moves it little, for aiming at a small target; a fast one sends it across the screen. |
 | Tap | Clicks where the pointer is. |
-| Drag two fingers | Scrolls what is under the pointer, which follows the fingers as a page does on the phone. In apps that take no scrolling, it presses the arrow keys instead (below). |
+| Push the strip on the right edge | Presses **Down**, or **Up**, with the thumb of the hand holding the phone, like a spring-loaded joystick: a nudge presses once, a push held down keeps pressing, faster the further it is pushed, up to about two and a half presses a second, as fast as a TV app moves its focus. Let go and it stops. It does not vibrate the phone. |
+| Drag two fingers | Scrolls what is under the pointer, which follows the fingers as a page does on the phone. |
 
-Some TV apps ignore scrolling from the pointer and are moved about with the
-arrow keys only. The TV's YouTube is one: the home screen scrolls under two
-fingers, YouTube does not move. While such an app is in front, by the
-`app_id` the TV reports, two fingers press an arrow key per scroll step
-instead, so a swipe up moves down a row. YouTube is known; add others with
-`arrow_scroll_apps`, reading the app's id from the TV's media player
-attributes (**Developer tools → States**) while it is open.
+The strip is there for one hand: the thumb that holds the phone reaches the
+right edge, not a second finger. It is on the air mouse's sheet too. It
+presses the arrow keys rather than scrolling, because many TV apps, YouTube
+among them, take no scrolling from the pointer at all and move with the arrow
+keys only; every app takes those. Two fingers still scroll, which suits the
+home screen and the web browser.
 
 Unlike the keys, the touchpad acts from the first touch, so the page cannot be
 scrolled from it: scroll from the keys or around the card instead. While the TV
-is off it is dimmed and does nothing, like the keys.
+is off it is dimmed and does nothing, like the keys, and stops claiming
+touches: the page scrolls from it as from anywhere else.
 
 It is covered in a fine grid of dots, so it reads as a surface to slide across
 rather than an empty box, with *Touchpad* in its corner. A soft dot follows
@@ -195,9 +195,8 @@ shown on hover, and its messages are in English.
 
 ### Air mouse
 
-On a phone or tablet, an **Air mouse** switch runs the width of the card under
-the touchpad, as tall as the keys and where the thumb rests when the phone is
-held in one hand. While it is on, the pointer follows where the phone points,
+On a phone or tablet, a small round **Air mouse** key sits in the touchpad's
+bottom left corner. While it is on, the pointer follows where the phone points,
 like the Magic Remote: hold the phone like a remote, screen up and its top
 towards the TV, then turn it left and right and tilt it up and down. A slow
 turn aims; a quick one crosses the screen.
