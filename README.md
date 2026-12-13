@@ -193,14 +193,17 @@ like the Magic Remote: hold the phone like a remote, screen up and its top
 towards the TV, then turn it left and right and tilt it up and down. A slow
 turn aims; a quick one crosses the screen.
 
-- **Tap the touchpad to click.** While a finger is on the touchpad the pointer
-  stops following the phone, and for a moment after it lifts, so a tap clicks
-  where the phone was aiming rather than where the tap rocked it. Dragging a
-  finger still moves the pointer as usual.
+- **The whole screen becomes the touchpad.** Turning it on opens a sheet over
+  the whole screen: the eyes are on the TV while pointing, so a tap anywhere
+  clicks and there is no small target to find. Along its bottom, within reach
+  of the thumb, are power, Home, Back and volume − and +. ✕ at the top, or
+  Escape, closes the sheet and turns the air mouse off.
+- **Tap to click.** While a finger is on the sheet the pointer stops following
+  the phone, and for a moment after it lifts, so a tap clicks where the phone
+  was aiming rather than where the tap rocked it. Dragging a finger still
+  moves the pointer, and two fingers still scroll, as on the touchpad.
 - A hand holding still trembles. Turns slower than 1.5° a second are taken for
   that and move nothing.
-- The switch and the touchpad's edge take Home Assistant's primary colour
-  while it is on.
 - It turns itself off when the TV turns off, when the page is left or hidden,
   and after a minute without a move. A phone put down and picked up later then
   does not send the pointer flying.
@@ -208,6 +211,8 @@ turn aims; a quick one crosses the screen.
   page may use the motion sensors. If that is refused, the switch says so and
   stays off; allow it again in the browser's or the app's settings. A device
   with no motion sensor says so too.
+
+<img src="docs/air-mouse-sheet.png" width="320" alt="The air mouse sheet: the whole screen is a touchpad, with power, Home, Back and the volume along the bottom">
 
 Its feel is set by the `AIR_*` constants near the top of
 `dist/lg-tv-mini-remote.js`: `AIR_GAIN` and the boosts for speed, and

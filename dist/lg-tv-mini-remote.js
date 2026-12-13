@@ -31,7 +31,7 @@
  * active theme.
  */
 
-const VERSION = "1.3.1";
+const VERSION = "1.4.0";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -141,6 +141,8 @@ const TOUCHPAD_TEXT = {
     airGuide: "Air mouse: point the phone at the TV",
     airDenied: "Motion sensor access was not allowed",
     airNoSensor: "This device reports no motion sensor",
+    sheetHint: "Point the phone at the TV · Tap anywhere to click",
+    close: "Close",
   },
   vi: {
     label: "Touchpad",
@@ -151,6 +153,8 @@ const TOUCHPAD_TEXT = {
     airGuide: "Chuột bay: chỉ điện thoại về phía TV",
     airDenied: "Chưa được cấp quyền cảm biến chuyển động",
     airNoSensor: "Máy này không có cảm biến chuyển động",
+    sheetHint: "Chỉ điện thoại về TV · Chạm bất kỳ đâu để click",
+    close: "Đóng",
   },
 };
 
@@ -186,6 +190,10 @@ const VOLUME_KEYS = [
 ];
 
 const KEYS = [...PAD_KEYS, ...SIDE_KEYS, ...VOLUME_KEYS];
+
+// The keys along the bottom of the air mouse's sheet, left to right: what is
+// still wanted while pointing, without going back to the card.
+const SHEET_KEYS = ["power", "home", "back", "volume_down", "volume_up"];
 
 const STYLES = `
   :host { display: block; height: 100%; }
@@ -595,6 +603,93 @@ const STYLES = `
     pointer-events: none;
   }
 
+  /* The air mouse's sheet covers the whole screen. A modal <dialog> is drawn
+     in the browser's top layer, above everything on the page, so nothing on
+     the dashboard around the card can clip it. */
+  .sheet {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: none;
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--primary-background-color, #fafafa);
+    color: var(--primary-text-color);
+    overscroll-behavior: none;
+  }
+
+  .sheet:focus {
+    outline: none;
+  }
+
+  .sheet[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .sheet::backdrop {
+    background: var(--primary-background-color, #fafafa);
+  }
+
+  .sheet-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 8px 0 16px;
+    color: var(--primary-color);
+    --mdc-icon-size: 26px;
+  }
+
+  .sheet-heading {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .sheet-title {
+    font-size: 1.15rem;
+    color: var(--primary-text-color);
+  }
+
+  .sheet-hint {
+    font-size: 0.8rem;
+    color: var(--secondary-text-color);
+  }
+
+  .sheet-close {
+    width: 48px;
+    height: 48px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+  }
+
+  /* All the rest of the screen is the touchpad, in the air mouse's colour. */
+  .sheet-pad {
+    flex: 1;
+    aspect-ratio: auto;
+    min-height: 0;
+    margin: 12px 16px;
+    border-color: var(--primary-color);
+  }
+
+  .sheet-keys {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0 16px 16px;
+  }
+
+  .sheet-keys button {
+    height: 60px;
+    border-radius: 999px;
+    --mdc-icon-size: 28px;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .surface,
     .label,
@@ -643,6 +738,9 @@ class LgTvMiniRemote extends HTMLElement {
     this._frame = 0;
     // The air mouse while it is on, or null: { last, holdUntil, idle, ... }.
     this._air = null;
+    // The air mouse's full-screen sheet, and its keys as { key, node }.
+    this._sheet = null;
+    this._sheetNodes = [];
     this._onOrientation = (ev) => this._airMove(ev);
     this._onVisibility = () => {
       if (document.hidden) this._airOff();
@@ -770,7 +868,8 @@ class LgTvMiniRemote extends HTMLElement {
           </div>
         </div>
         ${this._touchpad ? this._surfaceMarkup() : ""}
-      </ha-card>`;
+      </ha-card>
+      ${this._touchpad && this._airAvailable() ? this._sheetMarkup() : ""}`;
 
     this._nodes.clear();
     for (const key of KEYS) {
@@ -779,9 +878,24 @@ class LgTvMiniRemote extends HTMLElement {
       this._bind(node, key);
     }
 
-    this._surface = this.shadowRoot.querySelector(".surface");
+    this._surface = this.shadowRoot.querySelector("ha-card .surface");
     if (this._surface) this._bindSurface(this._surface);
     this.shadowRoot.querySelector(".air")?.addEventListener("click", () => this._toggleAir());
+
+    // The air mouse's sheet: its own tap area and its own copies of a few keys.
+    this._sheet = this.shadowRoot.querySelector("dialog.sheet");
+    this._sheetNodes = [];
+    if (this._sheet) {
+      this._bindSurface(this._sheet.querySelector(".sheet-pad"));
+      for (const node of this._sheet.querySelectorAll("button[data-sheet-key]")) {
+        const key = KEYS.find((candidate) => candidate.id === node.dataset.sheetKey);
+        this._sheetNodes.push({ key, node });
+        this._bind(node, key);
+      }
+      this._sheet.querySelector(".sheet-close").addEventListener("click", () => this._airOff());
+      // Escape, or the phone's back gesture where it closes dialogs.
+      this._sheet.addEventListener("close", () => this._airOff());
+    }
 
     this._shown = null;
     this._sync();
@@ -816,6 +930,42 @@ class LgTvMiniRemote extends HTMLElement {
       ${guide}
     </div>
     ${airSwitch}`;
+  }
+
+  /**
+   * The air mouse's sheet, over the whole screen while the air mouse is on.
+   *
+   * The eyes are on the TV, not the phone, so the whole screen is the
+   * touchpad: a tap anywhere clicks, and there is no small target to find.
+   * Along the bottom, within reach of the thumb, are the few keys still
+   * wanted while pointing: power, Home, Back and the volume.
+   */
+  _sheetMarkup() {
+    const text = this._text();
+    return `<dialog class="sheet" aria-label="${text.air}" tabindex="-1">
+      <div class="sheet-bar">
+        <ha-icon icon="mdi:cellphone-wireless"></ha-icon>
+        <div class="sheet-heading">
+          <div class="sheet-title">${text.air}</div>
+          <div class="sheet-hint">${text.sheetHint}</div>
+        </div>
+        <button type="button" class="sheet-close" aria-label="${text.close}" title="${text.close}">
+          <ha-icon icon="mdi:close"></ha-icon>
+        </button>
+      </div>
+      <div class="surface sheet-pad"></div>
+      <div class="sheet-keys">
+        ${SHEET_KEYS.map((id) => this._sheetKey(KEYS.find((key) => key.id === id))).join("")}
+      </div>
+    </dialog>`;
+  }
+
+  /** A key of the sheet: the same key as on the card, drawn larger. */
+  _sheetKey(key) {
+    return `<button type="button" class="${key.id}" data-sheet-key="${key.id}"
+      aria-label="${key.label}" title="${key.label}">
+      <ha-icon icon="${key.icon}"></ha-icon>
+    </button>`;
   }
 
   /**
@@ -902,6 +1052,9 @@ class LgTvMiniRemote extends HTMLElement {
       const node = this._nodes.get(key.id);
       node.disabled = key.power ? !exists : !on;
     }
+    for (const { key, node } of this._sheetNodes) {
+      node.disabled = key.power ? !exists : !on;
+    }
 
     // The touchpad and the air mouse's switch are dimmed and inert with the
     // keys, and a stroke the TV went off under ends there.
@@ -915,11 +1068,16 @@ class LgTvMiniRemote extends HTMLElement {
       }
     }
 
-    const power = this._nodes.get("power");
     const label = on ? "Turn off" : "Turn on";
-    power.classList.toggle("on", on);
-    power.setAttribute("aria-label", label);
-    power.title = label;
+    const powers = [
+      this._nodes.get("power"),
+      ...this._sheetNodes.filter(({ key }) => key.power).map(({ node }) => node),
+    ];
+    for (const power of powers) {
+      power.classList.toggle("on", on);
+      power.setAttribute("aria-label", label);
+      power.title = label;
+    }
 
     const warning = this.shadowRoot.querySelector(".warning");
     warning.hidden = exists;
@@ -1238,6 +1396,12 @@ class LgTvMiniRemote extends HTMLElement {
     button.classList.add("on");
     button.setAttribute("aria-pressed", "true");
     this._surface.classList.add("air-on");
+    if (this._sheet && !this._sheet.open) {
+      this._sheet.showModal();
+      // The sheet itself takes the focus, not its first key: that would ring
+      // the close key every time the sheet opens.
+      this._sheet.focus();
+    }
     window.dispatchEvent(new CustomEvent("haptic", { detail: "light" }));
   }
 
@@ -1254,6 +1418,10 @@ class LgTvMiniRemote extends HTMLElement {
     button?.classList.remove("on");
     button?.setAttribute("aria-pressed", "false");
     this._surface?.classList.remove("air-on");
+
+    // Off means the sheet goes too, and any touch on it ends with it.
+    this._endStroke();
+    if (this._sheet?.open) this._sheet.close();
   }
 
   /** Start the idle countdown again: the air mouse is in use. */
