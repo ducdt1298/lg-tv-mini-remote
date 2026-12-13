@@ -1,9 +1,10 @@
 # LG TV mini remote
 
 The keys an LG webOS TV is actually driven with — power, volume, the arrows,
-OK, Back and Home — as one small card that sits in a room view.
+OK, Back and Home — as one small card that sits in a room view, with a
+touchpad under them for the TV's pointer.
 
-![The card, with the TV on](docs/card.png)
+![The card, with the TV on: the keys, and the touchpad under them](docs/card.png)
 
 ## Why this exists
 
@@ -18,11 +19,17 @@ remote, so the TV can sit in its room's view next to the lights and the air
 conditioner. For the rare key it leaves out, keep a full remote card on a
 dashboard of its own.
 
+Apps such as a web browser want the pointer, the one the Magic Remote moves,
+rather than the arrows. With the card's small [backend](#the-touchpad)
+installed, the card also draws a touchpad for that pointer, under the keys.
+
 ## Requirements
 
 The [LG webOS TV](https://www.home-assistant.io/integrations/webostv/)
-integration, with the TV paired. Every key goes through it: the card talks to
-nothing else.
+integration, with the TV paired. Every key goes through it. The touchpad also
+needs the card's own backend, a small custom integration described
+[below](#the-backend), which reaches the TV through that same integration's
+connection.
 
 **For the power key to turn the TV on**, an automation has to send it a
 Wake-on-LAN packet. A webOS TV's websocket is down while the TV is off, so the
@@ -59,7 +66,8 @@ voice assistant, the TV's tile and this card all turn the TV on the same way.
 2. Repository `ducdt1298/lg-tv-mini-remote`, type **Dashboard**
 3. Install, then reload the browser.
 
-HACS registers the Lovelace resource for you.
+HACS registers the Lovelace resource for you. It installs the card only: the
+touchpad's [backend](#the-backend) is copied by hand.
 
 ### Manually
 
@@ -99,6 +107,8 @@ They are laid out like the remote in the hand. On the left is the round pad: a
 ring cut into four arrows, with OK in the middle. Each arrow answers only to a
 touch inside its own quarter of the ring. To the right are power, Home and Back
 as round keys down one column, and beside them the volume rocker, + on top.
+With the [touchpad's backend](#the-touchpad) loaded, the touchpad sits under
+all of them.
 
 | Key | Sends | Held down |
 | --- | ----- | --------- |
@@ -114,8 +124,9 @@ who can see the dashboard.
 
 ### Pressing and holding
 
-A tap sends once, when the finger lifts. Nothing is sent on touch-down, so a
-thumb that lands on the card to scroll the page does not move the TV's cursor.
+A tap on a key sends once, when the finger lifts. Nothing is sent on
+touch-down, so a thumb that lands on a key to scroll the page does not press
+it. (The touchpad is different: see [below](#the-touchpad).)
 
 The arrows and volume repeat while held, like the real remote: after 0.4 s, then
 about five times a second until the key is let go, slides out from under the
@@ -138,6 +149,83 @@ so the rest of the view does not jump when the TV turns on.
 Power is lit, in Home Assistant's colour for a media player that is on, while
 the TV is on.
 
+## The touchpad
+
+Under the keys, as wide as the card and three quarters as tall, is a touchpad
+for the TV's pointer, the one the Magic Remote moves. It works like a laptop's:
+
+| Gesture | On the TV |
+| ------- | --------- |
+| Drag one finger | Moves the pointer. A slow stroke moves it little, for aiming at a small target; a fast one sends it across the screen. |
+| Tap | Clicks where the pointer is. |
+| Drag two fingers | Scrolls what is under the pointer, which follows the fingers as a page does on the phone. |
+
+Unlike the keys, the touchpad acts from the first touch, so the page cannot be
+scrolled from it: scroll from the keys or around the card instead. While the TV
+is off it is dimmed and does nothing, like the keys.
+
+It is covered in a fine grid of dots, so it reads as a surface to slide across
+rather than an empty box, with *Touchpad* in its corner. A soft dot follows
+each finger while it is down.
+
+Until it is first touched on a device, the three gestures are spelled out over
+its middle. The first touch fades them out, and the browser remembers: they
+do not come back on that device. To see them again, remove
+`lg-tv-mini-remote:touchpad-guide-seen` from the site's local storage. The
+words are in Vietnamese when Home Assistant is, and in English otherwise.
+
+<img src="docs/touchpad-guide.png" width="390" alt="The card on a device that has not touched the touchpad yet, with the three gestures spelled out over it">
+
+### The backend
+
+The LG webOS TV integration has no action for the pointer, so the card ships
+with a small custom integration, `lg_tv_mini_remote`, that adds three websocket
+commands: move, scroll and click. It sends them over the integration's own
+connection to the TV, on the input socket that `webostv.button` already uses,
+so nothing new is paired with the TV, and the touchpad works wherever the
+dashboard does, at home or away. Every user who may control the TV may use it.
+
+Until the backend is loaded the card has no touchpad and is exactly what it was
+before.
+
+HACS installs the card only, so the backend is installed by hand:
+
+1. From the [latest release](https://github.com/ducdt1298/lg-tv-mini-remote/releases/latest),
+   copy `custom_components/lg_tv_mini_remote` into `<config>/custom_components/`.
+2. Add one line to `configuration.yaml`. It takes no options:
+
+   ```yaml
+   lg_tv_mini_remote:
+   ```
+
+3. Restart Home Assistant, then reload the dashboard.
+
+Take the backend from the same release as the card, and copy it again when a
+release says it changed.
+
+It was written against Home Assistant 2026.7. It borrows the LG webOS TV
+integration's connection from that integration's internals, which Home
+Assistant does not promise to keep as they are. It already handles both the
+layout of 2026.7 and the one on Home Assistant's development branch in December
+2026, but a later release could break it. If one does, the log says so, once,
+with the full error, at the first touch.
+
+### How it sends
+
+- A finger is sampled faster than the TV redraws its pointer, so the card sends
+  at most one move a frame, with everything the finger did since the last.
+  Fractions of a pixel are kept for the next frame rather than rounded away.
+- While the connection to Home Assistant is backed up, moves wait and merge, so
+  a slow link carries fewer, larger moves rather than a backlog that keeps the
+  pointer going after the finger has stopped.
+- The backend sends one TV's moves, scrolls and clicks in the order they came,
+  merging moves that pile up while an earlier one is still going out. A large
+  move goes to the TV as steps of at most 40 pixels spread over one frame,
+  because webOS moves its pointer non-linearly for large ones.
+- Until a touch has moved more than 10 pixels or lasted 0.35 s it might still
+  be a tap, so the pointer waits. A tap then clicks exactly where the pointer
+  was, not a few pixels off.
+
 ## Troubleshooting
 
 | What you see | What it means |
@@ -146,6 +234,8 @@ the TV is on.
 | *… does not exist. Pick the TV again …* inside the card | The `entity` in the card's configuration is not a known entity. Renaming the TV's entity does not update dashboards. |
 | Power does nothing while the TV is off | The Wake-on-LAN automation is missing, disabled or pointed at the wrong MAC or broadcast address, or **Turn on via Wi-Fi** is off on the TV. Run the automation's action by hand to tell which. |
 | An error toast on every press | The TV is on but the integration has lost it, often because the TV changed IP address. Reserve an address for it on the router, then **Reconfigure** the integration entry. |
+| No touchpad under the keys | The backend is not loaded: check for `lg_tv_mini_remote:` in `configuration.yaml` and for errors about it in the log, and restart Home Assistant after installing it. The console banner should read 1.2.0 or later. |
+| The pointer moves too slowly, too fast, or scrolls the wrong way | The touchpad's feel is set by the constants near the top of `dist/lg-tv-mini-remote.js`: `GAIN_MIN` and `GAIN_MAX` for the pointer, `SCROLL_PX` for scrolling. |
 
 ## Licence
 

@@ -1,0 +1,13 @@
+{
+  "domain": "lg_tv_mini_remote",
+  "name": "LG TV mini remote",
+  "after_dependencies": ["webostv"],
+  "codeowners": ["@ducdt1298"],
+  "dependencies": ["websocket_api"],
+  "documentation": "https://github.com/ducdt1298/lg-tv-mini-remote",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/ducdt1298/lg-tv-mini-remote/issues",
+  "requirements": [],
+  "version": "1.2.0"
+}

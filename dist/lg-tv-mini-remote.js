@@ -19,15 +19,25 @@
  * sending the packet itself, so that automation stays the one place where the
  * MAC and the broadcast address live.
  *
+ * The touchpad is the one thing that does not go through webostv, which has no
+ * action for the TV's pointer. A small custom integration that ships with the
+ * card, lg_tv_mini_remote, moves the pointer over webostv's own connection to
+ * the TV. While it is loaded the card draws a touchpad under the keys; without
+ * it the card is what it was.
+ *
  * Plain DOM by design: no build step, no bundler, and nothing fetched from
  * outside, which Home Assistant's content security policy would block. Colours
  * come from Home Assistant's own CSS custom properties, so the card follows the
  * active theme.
  */
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 
 const CARD_TYPE = "lg-tv-mini-remote";
+
+// The integration that moves the TV's pointer, and the prefix of its
+// websocket commands. The touchpad is only offered while it is loaded.
+const BACKEND = "lg_tv_mini_remote";
 
 // States in which the TV is not listening. webostv refuses every command but
 // turn_off while the TV is off, so these keys are drawn dimmed and inert
@@ -57,6 +67,53 @@ const MAX_QUEUED = 3;
 // How long after a held key is let go its trailing click is ignored. The click
 // a browser fires on release would otherwise send one press more than was held.
 const SWALLOW_MS = 600;
+
+// A touch on the touchpad that lifts within this time, having moved less than
+// TAP_SLOP pixels, is a tap, and clicks. Until it is known not to be one, the
+// pointer stays put, so a tap clicks exactly where the pointer was.
+const TAP_MS = 350;
+const TAP_SLOP = 10;
+
+// Pointer acceleration, from the finger's speed in pixels per millisecond.
+// Slow strokes move the TV's pointer GAIN_MIN pixels per pixel of finger
+// travel, for aiming at a small target; from SPEED_FULL on it is GAIN_MAX, so
+// the far side of the TV is one flick away.
+const GAIN_MIN = 1.5;
+const GAIN_MAX = 8;
+const SPEED_SLOW = 0.05;
+const SPEED_FULL = 0.95;
+
+// Two-finger travel, in pixels, per scroll step. webOS scrolls a long way for
+// each step, so one step per pixel would fling the page.
+const SCROLL_PX = 120;
+
+// Pointer traffic waits while the connection to Home Assistant still has more
+// than this many bytes unsent. A slow link then carries fewer, larger moves
+// instead of a backlog that keeps the pointer going after the finger stops.
+const MAX_BUFFERED = 4096;
+
+// The most one pointer message may carry, as the backend checks it.
+const MAX_DELTA = 4000;
+
+// The touchpad's words, in Home Assistant's language where the card has it.
+const TOUCHPAD_TEXT = {
+  en: {
+    label: "Touchpad",
+    move: "Drag one finger to move the pointer",
+    click: "Tap to click",
+    scroll: "Drag two fingers to scroll",
+  },
+  vi: {
+    label: "Touchpad",
+    move: "Kéo một ngón để di chuột",
+    click: "Chạm để click",
+    scroll: "Kéo hai ngón để cuộn",
+  },
+};
+
+// Kept in the browser once the touchpad has been touched on this device. From
+// then on the guide is not shown again: read once, it is only in the way.
+const GUIDE_SEEN_KEY = "lg-tv-mini-remote:touchpad-guide-seen";
 
 /**
  * The keys, in the order they are drawn and a screen reader meets them: the
@@ -333,6 +390,133 @@ const STYLES = `
     color: var(--warning-color, #ffa600);
     background: var(--secondary-background-color, rgba(0, 0, 0, 0.05));
   }
+
+  /* The touchpad, under the keys: as wide as the card and three quarters as
+     tall, a third taller than the TV's own shape, so a thumb has room to
+     travel. touch-action: none hands every touch on it to the touchpad: the
+     page does not scroll from here, and two fingers scroll the TV instead of
+     zooming.
+
+     A fine grid of dots covers it: the texture of a surface meant to be slid
+     across, so it does not read as an empty box. Words stay out of the
+     middle, where every stroke goes, except for the guide shown until the
+     touchpad is first touched on a device. */
+  .surface {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 4 / 3;
+    min-height: 186px;
+    box-sizing: border-box;
+    border: 1px solid var(--divider-color, #ccc);
+    border-radius: 16px;
+    background-color: var(--secondary-background-color, rgba(0, 0, 0, 0.05));
+    background-image: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--primary-text-color) 22%, transparent) 1px,
+      transparent 1.5px
+    );
+    background-size: 16px 16px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 120ms ease, opacity 120ms ease;
+  }
+
+  .surface.flash {
+    background-color: color-mix(in srgb, var(--primary-text-color) 12%,
+      var(--secondary-background-color, transparent));
+  }
+
+  /* Dimmed and inert with the keys while the TV is off. */
+  .surface.off {
+    opacity: 0.4;
+  }
+
+  /* What the area is, in its corner, once the guide has gone. */
+  /* The touchpad's own colour behind it, so the dots stop at its edge. */
+  .label {
+    position: absolute;
+    top: 6px;
+    left: 8px;
+    padding: 2px 6px 2px 4px;
+    border-radius: 8px;
+    background-color: inherit;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+    color: var(--secondary-text-color);
+    pointer-events: none;
+    transition: opacity 300ms ease;
+    --mdc-icon-size: 16px;
+  }
+
+  .surface.guided .label {
+    opacity: 0;
+  }
+
+  /* The gestures, over the middle until the first touch on this device. */
+  .guide {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    background: color-mix(in srgb, var(--card-background-color, #fff) 75%, transparent);
+    pointer-events: none;
+    transition: opacity 300ms ease;
+  }
+
+  .guide.gone {
+    opacity: 0;
+  }
+
+  .guide-rows {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-items: center;
+    gap: 10px 12px;
+    font-size: 0.9rem;
+    color: var(--primary-text-color);
+    --mdc-icon-size: 22px;
+  }
+
+  .guide-rows ha-icon {
+    color: var(--secondary-text-color);
+  }
+
+  /* A soft dot under each finger while it is down, so the touchpad is seen
+     to follow the finger. Placed with a transform as the finger moves. */
+  .finger {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 44px;
+    height: 44px;
+    margin: -22px 0 0 -22px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--primary-color) 28%, transparent);
+    pointer-events: none;
+    will-change: transform;
+    animation: finger-in 120ms ease-out;
+  }
+
+  @keyframes finger-in {
+    from {
+      opacity: 0;
+      scale: 0.5;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .surface,
+    .label,
+    .guide { transition: none; }
+    .finger { animation: none; }
+  }
 `;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -360,6 +544,19 @@ class LgTvMiniRemote extends HTMLElement {
     this._hass = null;
     // key id -> its <button>
     this._nodes = new Map();
+    // Whether the touchpad's backend is loaded, and so the touchpad drawn.
+    this._touchpad = false;
+    // The touchpad, or null when there is none.
+    this._surface = null;
+    // The fingers on the touchpad: pointerId -> where and when last seen.
+    this._fingers = new Map();
+    // The stroke in progress, from the first finger down to the last one up.
+    this._stroke = null;
+    // Pointer travel not yet sent, in the TV's pixels and in scroll steps.
+    // Fractions are kept, so slow strokes add up instead of being rounded away.
+    this._travel = { move: { x: 0, y: 0 }, scroll: { x: 0, y: 0 } };
+    // The animation frame that will send it, or 0.
+    this._frame = 0;
     // The key being held down, or null: { key, node, timer, repeating }.
     this._hold = null;
     // The trailing click of a held key, to be ignored: { node, until }.
@@ -403,12 +600,15 @@ class LgTvMiniRemote extends HTMLElement {
   }
 
   disconnectedCallback() {
-    // A card taken off the page mid-hold must not keep turning the volume up.
+    // A card taken off the page mid-hold must not keep turning the volume up,
+    // nor mid-stroke keep moving the pointer.
     this._release();
+    this._endStroke();
   }
 
   getCardSize() {
-    return this._config?.name ? 6 : 5;
+    // The touchpad is about five rows of 50 pixels on a phone.
+    return (this._config?.name ? 6 : 5) + (this._touchpad ? 5 : 0);
   }
 
   /** Sizing for a sections view, where cards are placed on a 12-column grid. */
@@ -452,7 +652,8 @@ class LgTvMiniRemote extends HTMLElement {
   }
 
   /**
-   * Draw the card once per configuration.
+   * Draw the card once per configuration, and once more when the touchpad's
+   * backend turns out to be loaded.
    *
    * The keys never change, only whether they are live, and _sync flips that
    * in place. Rebuilding on every hass update would throw away a key while a
@@ -460,6 +661,7 @@ class LgTvMiniRemote extends HTMLElement {
    */
   _render() {
     this._release();
+    this._endStroke();
 
     const { name } = this._config;
     this.shadowRoot.innerHTML = `<style>${STYLES}</style>
@@ -473,6 +675,7 @@ class LgTvMiniRemote extends HTMLElement {
             <div class="volume">${VOLUME_KEYS.map((key) => this._key(key)).join("")}</div>
           </div>
         </div>
+        ${this._touchpad ? this._surfaceMarkup() : ""}
       </ha-card>`;
 
     this._nodes.clear();
@@ -482,8 +685,65 @@ class LgTvMiniRemote extends HTMLElement {
       this._bind(node, key);
     }
 
+    this._surface = this.shadowRoot.querySelector(".surface");
+    if (this._surface) this._bindSurface(this._surface);
+
     this._shown = null;
     this._sync();
+  }
+
+  /**
+   * The touchpad: the label in its corner, and the guide over it while this
+   * device has not touched it yet. Every word here is a constant.
+   */
+  _surfaceMarkup() {
+    const text = this._text();
+    const guide = this._guideSeen()
+      ? ""
+      : `<div class="guide">
+          <div class="guide-rows">
+            <ha-icon icon="mdi:gesture-swipe"></ha-icon><span>${text.move}</span>
+            <ha-icon icon="mdi:gesture-tap"></ha-icon><span>${text.click}</span>
+            <ha-icon icon="mdi:gesture-swipe-vertical"></ha-icon><span>${text.scroll}</span>
+          </div>
+        </div>`;
+    return `<div class="surface${guide ? " guided" : ""}"
+        title="${text.move}. ${text.click}. ${text.scroll}.">
+      <div class="label"><ha-icon icon="mdi:gesture-swipe"></ha-icon>${text.label}</div>
+      ${guide}
+    </div>`;
+  }
+
+  /** The touchpad's words in Home Assistant's language, or English. */
+  _text() {
+    const language = this._hass?.locale?.language ?? this._hass?.language ?? "en";
+    return TOUCHPAD_TEXT[language.split("-")[0]] ?? TOUCHPAD_TEXT.en;
+  }
+
+  /**
+   * Whether the touchpad was touched on this device before. Where the browser
+   * keeps nothing, the guide is left out rather than shown every time.
+   */
+  _guideSeen() {
+    try {
+      return localStorage.getItem(GUIDE_SEEN_KEY) === "1";
+    } catch {
+      return true;
+    }
+  }
+
+  /** Fade the guide out for good, at the first touch. */
+  _dismissGuide(surface) {
+    const guide = surface.querySelector(".guide");
+    if (!guide) return;
+    try {
+      localStorage.setItem(GUIDE_SEEN_KEY, "1");
+    } catch {
+      // Not kept: the guide comes back with the next page load.
+    }
+    surface.classList.remove("guided");
+    guide.classList.add("gone");
+    setTimeout(() => guide.remove(), 300);
   }
 
   _key(key) {
@@ -507,6 +767,16 @@ class LgTvMiniRemote extends HTMLElement {
   _sync() {
     if (!this._config || this._nodes.size === 0 || !this._hass) return;
 
+    // The backend is loaded at Home Assistant's start, so this changes once,
+    // on the first hass the card is given, and after a restart that added or
+    // removed it.
+    const touchpad = !!this._hass.config?.components?.includes(BACKEND);
+    if (touchpad !== this._touchpad) {
+      this._touchpad = touchpad;
+      this._render();
+      return;
+    }
+
     const exists = !!this._hass.states[this._config.entity];
     const on = this._isOn();
     const shown = `${exists}:${on}`;
@@ -516,6 +786,13 @@ class LgTvMiniRemote extends HTMLElement {
     for (const key of KEYS) {
       const node = this._nodes.get(key.id);
       node.disabled = key.power ? !exists : !on;
+    }
+
+    // The touchpad is dimmed and inert with the keys, and a stroke the TV
+    // went off under ends there.
+    if (this._surface) {
+      this._surface.classList.toggle("off", !on);
+      if (!on) this._endStroke();
     }
 
     const power = this._nodes.get("power");
@@ -657,6 +934,215 @@ class LgTvMiniRemote extends HTMLElement {
     clearTimeout(node._flashTimer);
     node.classList.add("flash");
     node._flashTimer = setTimeout(() => node.classList.remove("flash"), FLASH_MS);
+  }
+
+  /**
+   * Wire the touchpad, with the gestures of a laptop's: one finger moves the
+   * pointer, a tap clicks, two fingers scroll.
+   *
+   * Unlike the keys, it acts from the first touch: a touchpad that waited to
+   * see whether a stroke was meant to scroll the page would lag behind every
+   * finger. So a page is not scrolled from the touchpad, only from around it.
+   */
+  _bindSurface(surface) {
+    surface.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      if (!this._isOn()) return;
+      // Every move of this finger comes here, even past the touchpad's edge.
+      surface.setPointerCapture(ev.pointerId);
+      this._dismissGuide(surface);
+
+      // Measured at each touch: the page may have scrolled since the last.
+      const box = surface.getBoundingClientRect();
+      const dot = document.createElement("span");
+      dot.className = "finger";
+      surface.append(dot);
+      const finger = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp, dot, box };
+      this._fingers.set(ev.pointerId, finger);
+      this._placeDot(finger);
+
+      if (this._fingers.size === 1) {
+        this._stroke = {
+          t0: ev.timeStamp,
+          x0: ev.clientX,
+          y0: ev.clientY,
+          // Past the tap's limits, so the pointer follows the finger.
+          moving: false,
+          // Two fingers went down.
+          scroll: false,
+          // Travel while it could still be a tap, sent once it is not.
+          held: { x: 0, y: 0 },
+        };
+      } else if (this._stroke) {
+        // A second finger makes the rest of the stroke a scroll. Fingers seldom
+        // lift together, and the last one up must not throw the pointer.
+        this._stroke.scroll = true;
+      }
+    });
+
+    surface.addEventListener("pointermove", (ev) => {
+      const finger = this._fingers.get(ev.pointerId);
+      const stroke = this._stroke;
+      if (!finger || !stroke) return;
+      const dx = ev.clientX - finger.x;
+      const dy = ev.clientY - finger.y;
+      const speed = Math.hypot(dx, dy) / Math.max(ev.timeStamp - finger.t, 1);
+      finger.x = ev.clientX;
+      finger.y = ev.clientY;
+      finger.t = ev.timeStamp;
+      this._placeDot(finger);
+
+      if (stroke.scroll) {
+        // The fingers' midpoint moves by this finger's share. What is under
+        // the pointer follows the fingers, as a page does on the phone itself.
+        if (this._fingers.size < 2) return;
+        const share = this._fingers.size * SCROLL_PX;
+        this._addTravel("scroll", dx / share, dy / share);
+        return;
+      }
+
+      const gain = this._gain(speed);
+      if (stroke.moving) {
+        this._addTravel("move", dx * gain, dy * gain);
+        return;
+      }
+
+      stroke.held.x += dx * gain;
+      stroke.held.y += dy * gain;
+      const far = Math.hypot(ev.clientX - stroke.x0, ev.clientY - stroke.y0) > TAP_SLOP;
+      if (far || ev.timeStamp - stroke.t0 >= TAP_MS) {
+        stroke.moving = true;
+        this._addTravel("move", stroke.held.x, stroke.held.y);
+      }
+    });
+
+    const lift = (ev) => {
+      const finger = this._fingers.get(ev.pointerId);
+      if (!finger) return;
+      finger.dot.remove();
+      this._fingers.delete(ev.pointerId);
+
+      const stroke = this._stroke;
+      if (this._fingers.size > 0 || !stroke) return;
+      const tap =
+        ev.type === "pointerup" &&
+        !stroke.moving &&
+        !stroke.scroll &&
+        ev.timeStamp - stroke.t0 < TAP_MS;
+      this._stroke = null;
+      if (tap) this._click(surface);
+    };
+    surface.addEventListener("pointerup", lift);
+    surface.addEventListener("pointercancel", lift);
+    surface.addEventListener("lostpointercapture", lift);
+
+    // touch-action: none should keep the page still on its own. Cancelling the
+    // touch's moves as well covers a WebView that pans regardless.
+    surface.addEventListener("touchmove", (ev) => ev.preventDefault(), { passive: false });
+    surface.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  }
+
+  /** Put a finger's dot where the finger is, relative to the touchpad. */
+  _placeDot(finger) {
+    const x = finger.x - finger.box.left;
+    const y = finger.y - finger.box.top;
+    finger.dot.style.transform = `translate(${x}px, ${y}px)`;
+  }
+
+  /** Drop the stroke in progress, and whatever of it is not sent yet. */
+  _endStroke() {
+    for (const finger of this._fingers.values()) finger.dot.remove();
+    this._fingers.clear();
+    this._stroke = null;
+    this._dropTravel();
+  }
+
+  /**
+   * How many of the TV's pixels one pixel of finger travel is worth, at a
+   * finger speed in pixels per millisecond. Eased in, so a moderate stroke is
+   * still easy to stop on target.
+   */
+  _gain(speed) {
+    const t = Math.min(1, Math.max(0, (speed - SPEED_SLOW) / (SPEED_FULL - SPEED_SLOW)));
+    return GAIN_MIN + (GAIN_MAX - GAIN_MIN) * t ** 1.4;
+  }
+
+  /** Gather pointer travel, to be sent with the next frame. */
+  _addTravel(kind, x, y) {
+    const travel = this._travel[kind];
+    travel.x += x;
+    travel.y += y;
+    if (!this._frame) this._frame = requestAnimationFrame(() => this._sendTravel());
+  }
+
+  /**
+   * Send the travel gathered since the last frame, in whole pixels and steps;
+   * the fractions wait for the next.
+   *
+   * At most one move a frame: the finger is sampled faster than that on many
+   * phones, and the TV redraws its pointer no faster. `force` sends even into
+   * a backed-up connection, for the travel a click has to come after.
+   */
+  _sendTravel(force = false) {
+    cancelAnimationFrame(this._frame);
+    this._frame = 0;
+
+    const socket = this._hass?.connection?.socket;
+    if (!force && socket && socket.bufferedAmount > MAX_BUFFERED) {
+      this._frame = requestAnimationFrame(() => this._sendTravel());
+      return;
+    }
+
+    // More than MAX_DELTA is past the edge of any TV screen anyway, and the
+    // backend would refuse the whole message.
+    const clamp = (value) => Math.max(-MAX_DELTA, Math.min(MAX_DELTA, value));
+    for (const kind of ["move", "scroll"]) {
+      const travel = this._travel[kind];
+      const dx = Math.round(travel.x);
+      const dy = Math.round(travel.y);
+      if (!dx && !dy) continue;
+      travel.x -= dx;
+      travel.y -= dy;
+      this._sendPointer({ type: `${BACKEND}/${kind}`, dx: clamp(dx), dy: clamp(dy) });
+    }
+  }
+
+  /** Forget travel not yet sent: the stroke it belonged to is over. */
+  _dropTravel() {
+    cancelAnimationFrame(this._frame);
+    this._frame = 0;
+    this._travel = { move: { x: 0, y: 0 }, scroll: { x: 0, y: 0 } };
+  }
+
+  /**
+   * Send a move or a scroll without waiting for an answer: there is none
+   * unless it failed, and by then the finger has moved on.
+   */
+  _sendPointer(message) {
+    try {
+      this._hass.connection.sendMessage({ ...message, entity_id: this._config.entity });
+    } catch {
+      // The connection to Home Assistant is down. This travel is lost, and the
+      // finger's next move tries again.
+    }
+  }
+
+  /** Click where the pointer is, after all the travel before the tap. */
+  _click(surface) {
+    this._sendTravel(true);
+    this._flash(surface);
+    window.dispatchEvent(new CustomEvent("haptic", { detail: "light" }));
+
+    const message = { type: `${BACKEND}/click`, entity_id: this._config.entity };
+    let sent;
+    try {
+      sent = this._hass.connection.sendMessagePromise(message);
+    } catch (err) {
+      sent = Promise.reject(err);
+    }
+    // Most often the TV was turned off a moment ago, which the card shows
+    // anyway by closing the touchpad.
+    sent.catch((err) => console.warn(`${CARD_TYPE}: click failed`, err));
   }
 }
 
