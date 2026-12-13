@@ -2,9 +2,10 @@
 
 The keys an LG webOS TV is actually driven with — power, volume, the arrows,
 OK, Back and Home — as one small card that sits in a room view, with a
-touchpad under them for the TV's pointer.
+touchpad under them for the TV's pointer, and on a phone an air mouse that
+moves it by pointing the phone.
 
-![The card, with the TV on: the keys, and the touchpad under them](docs/card.png)
+![The card, with the TV on: the keys, and the touchpad under them with its Air mouse switch](docs/card.png)
 
 ## Why this exists
 
@@ -168,13 +169,41 @@ It is covered in a fine grid of dots, so it reads as a surface to slide across
 rather than an empty box, with *Touchpad* in its corner. A soft dot follows
 each finger while it is down.
 
-Until it is first touched on a device, the three gestures are spelled out over
-its middle. The first touch fades them out, and the browser remembers: they
-do not come back on that device. To see them again, remove
+Until it is first touched on a device, the gestures, and on a phone the air
+mouse, are spelled out over its middle. The first touch fades them out, and
+the browser remembers: they do not come back on that device. To see them again, remove
 `lg-tv-mini-remote:touchpad-guide-seen` from the site's local storage. The
 words are in Vietnamese when Home Assistant is, and in English otherwise.
 
-<img src="docs/touchpad-guide.png" width="390" alt="The card on a device that has not touched the touchpad yet, with the three gestures spelled out over it">
+<img src="docs/touchpad-guide.png" width="390" alt="The card on a device that has not touched the touchpad yet, with the gestures and the air mouse spelled out over it">
+
+### Air mouse
+
+On a phone or tablet, the touchpad has an **Air mouse** switch in its top
+right corner. While it is on, the pointer follows where the phone points, like
+the Magic Remote: hold the phone like a remote, screen up and its top towards
+the TV, then turn it left and right and tilt it up and down. A slow turn aims;
+a quick one crosses the screen.
+
+- **Tap the touchpad to click.** While a finger is on the touchpad the pointer
+  stops following the phone, and for a moment after it lifts, so a tap clicks
+  where the phone was aiming rather than where the tap rocked it. Dragging a
+  finger still moves the pointer as usual.
+- A hand holding still trembles. Turns slower than 1.5° a second are taken for
+  that and move nothing.
+- The switch and the touchpad's edge take Home Assistant's primary colour
+  while it is on.
+- It turns itself off when the TV turns off, when the page is left or hidden,
+  and after a minute without a move. A phone put down and picked up later then
+  does not send the pointer flying.
+- On iPhone and iPad, the first time it is turned on, iOS asks whether the
+  page may use the motion sensors. If that is refused, the switch says so and
+  stays off; allow it again in the browser's or the app's settings. A device
+  with no motion sensor says so too.
+
+Its feel is set by the `AIR_*` constants near the top of
+`dist/lg-tv-mini-remote.js`: `AIR_GAIN` and the boosts for speed, and
+`AIR_DEADZONE` for how still is still.
 
 ### The backend
 
@@ -236,6 +265,8 @@ with the full error, at the first touch.
 | An error toast on every press | The TV is on but the integration has lost it, often because the TV changed IP address. Reserve an address for it on the router, then **Reconfigure** the integration entry. |
 | No touchpad under the keys | The backend is not loaded: check for `lg_tv_mini_remote:` in `configuration.yaml` and for errors about it in the log, and restart Home Assistant after installing it. The console banner should read 1.2.0 or later. |
 | The pointer moves too slowly, too fast, or scrolls the wrong way | The touchpad's feel is set by the constants near the top of `dist/lg-tv-mini-remote.js`: `GAIN_MIN` and `GAIN_MAX` for the pointer, `SCROLL_PX` for scrolling. |
+| No *Air mouse* switch | It is shown only on touch devices, where the browser can report which way the device points. A desktop browser has no switch. |
+| The air mouse drifts, or moves the wrong way | Hold the phone screen up with its top towards the TV: the pointer follows the direction of the top edge. Drift with the phone held still means `AIR_DEADZONE` is too low for that phone's sensors. |
 
 ## Licence
 

@@ -31,7 +31,7 @@
  * active theme.
  */
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -95,6 +95,41 @@ const MAX_BUFFERED = 4096;
 // The most one pointer message may carry, as the backend checks it.
 const MAX_DELTA = 4000;
 
+// Air mouse: the pointer follows where the top of the phone points, held like
+// a remote, screen up. The phone's own sensors report that direction as two
+// angles: alpha, turning left and right, and beta, tilting up and down.
+//
+// TV pixels per degree of turn: AIR_GAIN times between AIR_BOOST_MIN, for a
+// slow turn that aims, and AIR_BOOST_MAX, reached at AIR_SPEED_FULL degrees a
+// second, for a quick one across the screen.
+const AIR_GAIN = 50;
+const AIR_BOOST_MIN = 0.3;
+const AIR_BOOST_MAX = 1.5;
+const AIR_SPEED_FULL = 45;
+
+// Turns slower than this many degrees a second are a hand holding still, and
+// the tremor of one: they leave the pointer where it is.
+const AIR_DEADZONE = 1.5;
+
+// Past this tilt the phone points at the ceiling or the floor, where its
+// turning angle swings wildly: the pointer waits until it comes back.
+const AIR_MAX_PITCH = 80;
+
+// How long after a finger lifts off the touchpad the pointer still ignores
+// the phone: a tap rocks the phone, and the click must land where it aimed.
+const AIR_SETTLE_MS = 200;
+
+// The air mouse turns itself off after this long without a move, so a phone
+// put down and picked up again later does not send the pointer flying.
+const AIR_IDLE_MS = 60000;
+
+// How long after turning on the phone has to have reported a direction before
+// the card concludes it has no motion sensor to give.
+const AIR_FIRST_READING_MS = 1500;
+
+// How long a message on the touchpad stays.
+const NOTICE_MS = 4000;
+
 // The touchpad's words, in Home Assistant's language where the card has it.
 const TOUCHPAD_TEXT = {
   en: {
@@ -102,12 +137,20 @@ const TOUCHPAD_TEXT = {
     move: "Drag one finger to move the pointer",
     click: "Tap to click",
     scroll: "Drag two fingers to scroll",
+    air: "Air mouse",
+    airGuide: "Air mouse: point the phone at the TV",
+    airDenied: "Motion sensor access was not allowed",
+    airNoSensor: "This device reports no motion sensor",
   },
   vi: {
     label: "Touchpad",
     move: "Kéo một ngón để di chuột",
     click: "Chạm để click",
     scroll: "Kéo hai ngón để cuộn",
+    air: "Chuột bay",
+    airGuide: "Chuột bay: chỉ điện thoại về phía TV",
+    airDenied: "Chưa được cấp quyền cảm biến chuyển động",
+    airNoSensor: "Máy này không có cảm biến chuyển động",
   },
 };
 
@@ -434,8 +477,8 @@ const STYLES = `
     opacity: 0.4;
   }
 
-  /* What the area is, in its corner, once the guide has gone. */
-  /* The touchpad's own colour behind it, so the dots stop at its edge. */
+  /* What the area is, in its corner, once the guide has gone, on the
+     touchpad's own colour so the dots stop at its edge. */
   .label {
     position: absolute;
     top: 6px;
@@ -511,6 +554,50 @@ const STYLES = `
     }
   }
 
+  /* The air mouse's switch, in the corner opposite the label and above the
+     guide. It is a key of its own, so it neither moves nor clicks the
+     pointer; the touchpad ignores touches that start on it. */
+  .surface .air {
+    position: absolute;
+    z-index: 1;
+    top: 6px;
+    right: 6px;
+    height: 32px;
+    padding: 0 12px 0 8px;
+    gap: 6px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    background: var(--card-background-color, #fff);
+    --mdc-icon-size: 18px;
+  }
+
+  /* On: the switch is filled, and the touchpad's edge takes the same colour,
+     so a pointer that follows the phone is never a surprise. */
+  .surface .air.on {
+    background: var(--primary-color);
+    border-color: var(--primary-color);
+    color: var(--text-primary-color, #fff);
+  }
+
+  .surface.air-on {
+    border-color: var(--primary-color);
+  }
+
+  /* A short message along the bottom edge, such as a refused sensor. */
+  .notice {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 10px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    text-align: center;
+    font-size: 0.8rem;
+    color: var(--primary-text-color);
+    background: var(--card-background-color, #fff);
+    pointer-events: none;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .surface,
     .label,
@@ -557,6 +644,12 @@ class LgTvMiniRemote extends HTMLElement {
     this._travel = { move: { x: 0, y: 0 }, scroll: { x: 0, y: 0 } };
     // The animation frame that will send it, or 0.
     this._frame = 0;
+    // The air mouse while it is on, or null: { last, holdUntil, idle, ... }.
+    this._air = null;
+    this._onOrientation = (ev) => this._airMove(ev);
+    this._onVisibility = () => {
+      if (document.hidden) this._airOff();
+    };
     // The key being held down, or null: { key, node, timer, repeating }.
     this._hold = null;
     // The trailing click of a held key, to be ignored: { node, until }.
@@ -601,9 +694,10 @@ class LgTvMiniRemote extends HTMLElement {
 
   disconnectedCallback() {
     // A card taken off the page mid-hold must not keep turning the volume up,
-    // nor mid-stroke keep moving the pointer.
+    // nor mid-stroke, or with the air mouse on, keep moving the pointer.
     this._release();
     this._endStroke();
+    this._airOff();
   }
 
   getCardSize() {
@@ -662,6 +756,7 @@ class LgTvMiniRemote extends HTMLElement {
   _render() {
     this._release();
     this._endStroke();
+    this._airOff();
 
     const { name } = this._config;
     this.shadowRoot.innerHTML = `<style>${STYLES}</style>
@@ -687,17 +782,20 @@ class LgTvMiniRemote extends HTMLElement {
 
     this._surface = this.shadowRoot.querySelector(".surface");
     if (this._surface) this._bindSurface(this._surface);
+    this.shadowRoot.querySelector(".air")?.addEventListener("click", () => this._toggleAir());
 
     this._shown = null;
     this._sync();
   }
 
   /**
-   * The touchpad: the label in its corner, and the guide over it while this
-   * device has not touched it yet. Every word here is a constant.
+   * The touchpad: the label in one corner, the air mouse's switch in the
+   * other where the phone has the sensors for it, and the guide over it while
+   * this device has not touched it yet. Every word here is a constant.
    */
   _surfaceMarkup() {
     const text = this._text();
+    const air = this._airAvailable();
     const guide = this._guideSeen()
       ? ""
       : `<div class="guide">
@@ -705,13 +803,31 @@ class LgTvMiniRemote extends HTMLElement {
             <ha-icon icon="mdi:gesture-swipe"></ha-icon><span>${text.move}</span>
             <ha-icon icon="mdi:gesture-tap"></ha-icon><span>${text.click}</span>
             <ha-icon icon="mdi:gesture-swipe-vertical"></ha-icon><span>${text.scroll}</span>
+            ${air ? `<ha-icon icon="mdi:cellphone-wireless"></ha-icon><span>${text.airGuide}</span>` : ""}
           </div>
         </div>`;
+    const airSwitch = air
+      ? `<button type="button" class="air" aria-pressed="false">
+          <ha-icon icon="mdi:cellphone-wireless"></ha-icon>${text.air}
+        </button>`
+      : "";
     return `<div class="surface${guide ? " guided" : ""}"
         title="${text.move}. ${text.click}. ${text.scroll}.">
       <div class="label"><ha-icon icon="mdi:gesture-swipe"></ha-icon>${text.label}</div>
       ${guide}
+      ${airSwitch}
     </div>`;
+  }
+
+  /**
+   * Whether this is a phone or tablet that may report which way it points. A
+   * desktop browser has the event too, but nothing ever fires it.
+   */
+  _airAvailable() {
+    return (
+      "DeviceOrientationEvent" in window &&
+      window.matchMedia?.("(pointer: coarse)").matches === true
+    );
   }
 
   /** The touchpad's words in Home Assistant's language, or English. */
@@ -792,7 +908,12 @@ class LgTvMiniRemote extends HTMLElement {
     // went off under ends there.
     if (this._surface) {
       this._surface.classList.toggle("off", !on);
-      if (!on) this._endStroke();
+      const air = this._surface.querySelector(".air");
+      if (air) air.disabled = !on;
+      if (!on) {
+        this._endStroke();
+        this._airOff();
+      }
     }
 
     const power = this._nodes.get("power");
@@ -948,9 +1069,12 @@ class LgTvMiniRemote extends HTMLElement {
     surface.addEventListener("pointerdown", (ev) => {
       if (ev.pointerType === "mouse" && ev.button !== 0) return;
       if (!this._isOn()) return;
+      // The air mouse's switch sits on the touchpad but is a key of its own.
+      if (ev.composedPath().some((node) => node.classList?.contains("air"))) return;
       // Every move of this finger comes here, even past the touchpad's edge.
       surface.setPointerCapture(ev.pointerId);
       this._dismissGuide(surface);
+      this._airIdle();
 
       // Measured at each touch: the page may have scrolled since the last.
       const box = surface.getBoundingClientRect();
@@ -1024,6 +1148,8 @@ class LgTvMiniRemote extends HTMLElement {
 
       const stroke = this._stroke;
       if (this._fingers.size > 0 || !stroke) return;
+      // The phone rocks as the finger lifts: the air mouse waits for it to settle.
+      if (this._air) this._air.holdUntil = performance.now() + AIR_SETTLE_MS;
       const tap =
         ev.type === "pointerup" &&
         !stroke.moving &&
@@ -1055,6 +1181,142 @@ class LgTvMiniRemote extends HTMLElement {
     this._fingers.clear();
     this._stroke = null;
     this._dropTravel();
+  }
+
+  /**
+   * Turn the air mouse on or off, from its switch.
+   *
+   * iOS asks the person once whether the page may read the motion sensors,
+   * and only from inside a tap, so the question is the first thing the tap
+   * does. Android and others answer by simply sending the readings.
+   */
+  async _toggleAir() {
+    if (this._air) {
+      this._airOff();
+      return;
+    }
+    if (!this._isOn()) return;
+
+    const ask = window.DeviceOrientationEvent?.requestPermission;
+    if (typeof ask === "function") {
+      let answer;
+      try {
+        answer = await ask.call(window.DeviceOrientationEvent);
+      } catch {
+        answer = "denied";
+      }
+      if (answer !== "granted") {
+        this._notice(this._text().airDenied);
+        return;
+      }
+    }
+    this._airOn();
+  }
+
+  _airOn() {
+    const button = this._surface?.querySelector(".air");
+    if (!button || this._air) return;
+
+    this._air = {
+      // The last reading: { alpha, beta, t }.
+      last: null,
+      // Readings before this time move nothing: a finger was on the touchpad.
+      holdUntil: 0,
+      idle: 0,
+      firstReading: 0,
+      seen: false,
+    };
+    window.addEventListener("deviceorientation", this._onOrientation);
+    document.addEventListener("visibilitychange", this._onVisibility);
+
+    // A phone with nothing to report turns it straight off again, saying so.
+    this._air.firstReading = setTimeout(() => {
+      if (this._air && !this._air.seen) {
+        this._airOff();
+        this._notice(this._text().airNoSensor);
+      }
+    }, AIR_FIRST_READING_MS);
+    this._airIdle();
+
+    button.classList.add("on");
+    button.setAttribute("aria-pressed", "true");
+    this._surface.classList.add("air-on");
+    window.dispatchEvent(new CustomEvent("haptic", { detail: "light" }));
+  }
+
+  _airOff() {
+    const air = this._air;
+    if (!air) return;
+    this._air = null;
+    clearTimeout(air.idle);
+    clearTimeout(air.firstReading);
+    window.removeEventListener("deviceorientation", this._onOrientation);
+    document.removeEventListener("visibilitychange", this._onVisibility);
+
+    const button = this._surface?.querySelector(".air");
+    button?.classList.remove("on");
+    button?.setAttribute("aria-pressed", "false");
+    this._surface?.classList.remove("air-on");
+  }
+
+  /** Start the idle countdown again: the air mouse is in use. */
+  _airIdle() {
+    if (!this._air) return;
+    clearTimeout(this._air.idle);
+    this._air.idle = setTimeout(() => this._airOff(), AIR_IDLE_MS);
+  }
+
+  /**
+   * One reading of where the phone points: move the pointer by how far it
+   * turned since the last one.
+   *
+   * alpha and beta are the direction of the phone's top edge, as compass
+   * heading and elevation, so their changes are the turn itself. A turn
+   * across the TV at a steep tilt sweeps less than its change in alpha
+   * says, hence the cosine.
+   */
+  _airMove(ev) {
+    const air = this._air;
+    if (!air || ev.alpha == null || ev.beta == null) return;
+    air.seen = true;
+
+    const now = performance.now();
+    const last = air.last;
+    air.last = { alpha: ev.alpha, beta: ev.beta, t: now };
+    if (!last) return;
+    // A finger on the touchpad holds the pointer still, so a tap clicks where
+    // the phone aimed; its own strokes still move the pointer.
+    if (this._fingers.size > 0 || now < air.holdUntil) return;
+    if (Math.abs(ev.beta) > AIR_MAX_PITCH) return;
+
+    let turn = ev.alpha - last.alpha;
+    if (turn > 180) turn -= 360;
+    else if (turn < -180) turn += 360;
+    turn *= Math.cos((ev.beta * Math.PI) / 180);
+    const tilt = ev.beta - last.beta;
+
+    const seconds = Math.max(now - last.t, 1) / 1000;
+    const speed = Math.hypot(turn, tilt) / seconds;
+    if (speed < AIR_DEADZONE) return;
+
+    // Turning left raises alpha and moves the pointer left; tilting up raises
+    // beta and moves it up, which is towards smaller y on the screen.
+    const gain = AIR_GAIN * Math.min(AIR_BOOST_MAX, AIR_BOOST_MIN + speed / AIR_SPEED_FULL);
+    this._addTravel("move", -turn * gain, -tilt * gain);
+    this._airIdle();
+  }
+
+  /** Show a short message along the bottom of the touchpad. */
+  _notice(message) {
+    const surface = this._surface;
+    if (!surface) return;
+    surface.querySelector(".notice")?.remove();
+    const notice = document.createElement("div");
+    notice.className = "notice";
+    notice.setAttribute("role", "status");
+    notice.textContent = message;
+    surface.append(notice);
+    setTimeout(() => notice.remove(), NOTICE_MS);
   }
 
   /**
