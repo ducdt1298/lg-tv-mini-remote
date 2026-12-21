@@ -31,7 +31,7 @@
  * active theme.
  */
 
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -71,8 +71,14 @@ const SWALLOW_MS = 600;
 // A touch on the touchpad that lifts within this time, having moved less than
 // TAP_SLOP pixels, is a tap, and clicks. Until it is known not to be one, the
 // pointer stays put, so a tap clicks exactly where the pointer was.
-const TAP_MS = 350;
+//
+// A finger that is still there after this time, and has stayed within
+// STILL_SLOP pixels, is holding: from then on it steers, pressing the arrow
+// key of whichever way it is pushed. Half a second is well clear of a slow
+// tap, and it is the wait phones have taught people for a long press.
+const TAP_MS = 500;
 const TAP_SLOP = 10;
+const STILL_SLOP = 6;
 
 // Pointer acceleration, from the finger's speed in pixels per millisecond.
 // Slow strokes move the TV's pointer GAIN_MIN pixels per pixel of finger
@@ -106,6 +112,19 @@ const STRIP_DEAD = 12;
 const STRIP_FULL = 90;
 const STRIP_SLOW_MS = 900;
 const STRIP_FAST_MS = 400;
+
+// Steering, by holding still anywhere on the touchpad and then pushing, is the
+// same joystick in four directions, for a thumb that cannot look for the
+// strip. It starts at STRIP_DEAD too, and reaches its fastest at STEER_FULL.
+//
+// The centre is dragged along by a finger that goes further than STEER_FULL,
+// so turning back is never a longer way than that. A push is let go at
+// STEER_RELEASE, short of where it began, and changes axis only once it leans
+// STEER_AXIS times as far the other way, so a trembling or slanted push does
+// not stutter or press a key next to the one meant.
+const STEER_FULL = 60;
+const STEER_RELEASE = 6;
+const STEER_AXIS = 1.4;
 
 // Pointer traffic waits while the connection to Home Assistant still has more
 // than this many bytes unsent. A slow link then carries fewer, larger moves
@@ -143,6 +162,13 @@ const AIR_SETTLE_MS = 200;
 // put down and picked up again later does not send the pointer flying.
 const AIR_IDLE_MS = 60000;
 
+// After the arrow keys were used, something on the TV has the focus, and a
+// pointer that came back at the first tremble would take it away. So the
+// pointer waits for a turn of this many degrees, made within about
+// AIR_WAKE_SECONDS: slower wandering of the hand is forgotten as it goes.
+const AIR_WAKE_DEGREES = 8;
+const AIR_WAKE_SECONDS = 1;
+
 // How long after turning on the phone has to have reported a direction before
 // the card concludes it has no motion sensor to give.
 const AIR_FIRST_READING_MS = 1500;
@@ -156,31 +182,35 @@ const TOUCHPAD_TEXT = {
     label: "Touchpad",
     move: "Drag one finger to move the pointer",
     click: "Tap to click",
-    scroll: "Right strip: up and down · Two fingers: scroll",
+    steer: "Hold still, then push: arrow keys",
+    scroll: "Strip: up, down · Two fingers: scroll",
     air: "Air mouse",
     airGuide: "Air mouse: point the phone at the TV",
     airDenied: "Motion sensor access was not allowed",
     airNoSensor: "This device reports no motion sensor",
-    sheetHint: "Point the phone at the TV · Tap anywhere to click",
+    sheetHint: "Point at the TV · Tap: click · Hold and push: arrows",
     close: "Close",
   },
   vi: {
     label: "Touchpad",
     move: "Kéo một ngón để di chuột",
     click: "Chạm để click",
-    scroll: "Thanh bên phải: lên xuống · Hai ngón: cuộn",
+    steer: "Giữ yên rồi kéo: phím mũi tên",
+    scroll: "Thanh phải: lên xuống · Hai ngón: cuộn",
     air: "Chuột bay",
     airGuide: "Chuột bay: chỉ điện thoại về phía TV",
     airDenied: "Chưa được cấp quyền cảm biến chuyển động",
     airNoSensor: "Máy này không có cảm biến chuyển động",
-    sheetHint: "Chỉ điện thoại về TV · Chạm bất kỳ đâu để click",
+    sheetHint: "Chỉ về TV · Chạm: click · Giữ rồi kéo: mũi tên",
     close: "Đóng",
   },
 };
 
 // Kept in the browser once the touchpad has been touched on this device. From
-// then on the guide is not shown again: read once, it is only in the way.
-const GUIDE_SEEN_KEY = "lg-tv-mini-remote:touchpad-guide-seen";
+// then on the guide is not shown again: read once, it is only in the way. The
+// number goes up when a gesture is added, which nothing else on the touchpad
+// tells of, so that everyone sees the guide once more.
+const GUIDE_SEEN_KEY = "lg-tv-mini-remote:touchpad-guide-seen-2";
 
 /**
  * The keys, in the order they are drawn and a screen reader meets them: the
@@ -560,7 +590,7 @@ const STYLES = `
     display: grid;
     grid-template-columns: auto auto;
     align-items: center;
-    gap: 10px 12px;
+    gap: 8px 12px;
     font-size: 0.9rem;
     color: var(--primary-text-color);
     --mdc-icon-size: 22px;
@@ -584,6 +614,45 @@ const STYLES = `
     pointer-events: none;
     will-change: transform;
     animation: finger-in 120ms ease-out;
+  }
+
+  /* Four arrows around the point a steering finger pushes from; the one being
+     pressed is lit. Placed with a transform, like the dots. */
+  .compass {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 148px;
+    height: 148px;
+    margin: -74px 0 0 -74px;
+    border-radius: 50%;
+    box-sizing: border-box;
+    border: 1px solid var(--divider-color, #ccc);
+    background: color-mix(in srgb, var(--card-background-color, #fff) 80%, transparent);
+    color: var(--secondary-text-color);
+    pointer-events: none;
+    will-change: transform;
+    animation: finger-in 120ms ease-out;
+    --mdc-icon-size: 32px;
+  }
+
+  .compass ha-icon {
+    position: absolute;
+    top: 58px;
+    left: 58px;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+  }
+
+  .compass .up { top: 6px; }
+  .compass .down { top: 110px; }
+  .compass .left { left: 6px; }
+  .compass .right { left: 110px; }
+
+  .compass ha-icon.on {
+    background: var(--primary-color);
+    color: var(--text-primary-color, #fff);
   }
 
   /* The strip: a track down the touchpad's right edge, where the thumb of the
@@ -787,7 +856,8 @@ const STYLES = `
     .surface,
     .label,
     .guide { transition: none; }
-    .finger { animation: none; }
+    .finger,
+    .compass { animation: none; }
   }
 `;
 
@@ -826,6 +896,9 @@ class LgTvMiniRemote extends HTMLElement {
     this._strip = null;
     // The stroke in progress, from the first finger down to the last one up.
     this._stroke = null;
+    // Whether the arrow keys, from the strip or by steering, were used since
+    // the pointer last moved. A tap is then OK, for what they left focused.
+    this._arrowed = false;
     // Pointer travel not yet sent, in the TV's pixels and in scroll steps.
     // Fractions are kept, so slow strokes add up instead of being rounded away.
     this._travel = { move: { x: 0, y: 0 }, scroll: { x: 0, y: 0 } };
@@ -1008,6 +1081,7 @@ class LgTvMiniRemote extends HTMLElement {
           <div class="guide-rows">
             <ha-icon icon="mdi:gesture-swipe"></ha-icon><span>${text.move}</span>
             <ha-icon icon="mdi:gesture-tap"></ha-icon><span>${text.click}</span>
+            <ha-icon icon="mdi:gesture-tap-hold"></ha-icon><span>${text.steer}</span>
             <ha-icon icon="mdi:gesture-swipe-vertical"></ha-icon><span>${text.scroll}</span>
             ${air ? `<ha-icon icon="mdi:cellphone-wireless"></ha-icon><span>${text.airGuide}</span>` : ""}
           </div>
@@ -1019,7 +1093,7 @@ class LgTvMiniRemote extends HTMLElement {
         </button>`
       : "";
     return `<div class="surface${guide ? " guided" : ""}"
-        title="${text.move}. ${text.click}. ${text.scroll}.">
+        title="${text.move}. ${text.click}. ${text.steer}. ${text.scroll}.">
       <div class="label"><ha-icon icon="mdi:gesture-swipe"></ha-icon>${text.label}</div>
       <div class="strip" aria-hidden="true"><div class="strip-thumb"></div></div>
       ${guide}
@@ -1158,6 +1232,7 @@ class LgTvMiniRemote extends HTMLElement {
       const air = this.shadowRoot.querySelector(".air");
       if (air) air.disabled = !on;
       if (!on) {
+        this._arrowed = false;
         this._endStroke();
         this._airOff();
       }
@@ -1312,7 +1387,8 @@ class LgTvMiniRemote extends HTMLElement {
 
   /**
    * Wire the touchpad, with the gestures of a laptop's: one finger moves the
-   * pointer, a tap clicks, two fingers scroll.
+   * pointer, a tap clicks, two fingers scroll. And one that a laptop's has
+   * not: a finger that holds still and is then pushed presses the arrow keys.
    *
    * Unlike the keys, it acts from the first touch: a touchpad that waited to
    * see whether a stroke was meant to scroll the page would lag behind every
@@ -1346,7 +1422,8 @@ class LgTvMiniRemote extends HTMLElement {
       this._placeDot(finger);
 
       if (this._fingers.size === 1) {
-        this._stroke = {
+        const stroke = {
+          id: ev.pointerId,
           t0: ev.timeStamp,
           x0: ev.clientX,
           y0: ev.clientY,
@@ -1356,10 +1433,20 @@ class LgTvMiniRemote extends HTMLElement {
           scroll: false,
           // Travel while it could still be a tap, sent once it is not.
           held: { x: 0, y: 0 },
+          // Has not left the spot it landed on, so it may yet be holding.
+          still: true,
+          // The joystick, once it held long enough: see _startSteer.
+          steer: null,
+          timer: 0,
         };
-      } else if (this._stroke) {
+        // A finger that holds still sends no events, hence the timer.
+        stroke.timer = setTimeout(() => this._startSteer(stroke), TAP_MS);
+        this._stroke = stroke;
+      } else if (this._stroke && !this._stroke.steer) {
         // A second finger makes the rest of the stroke a scroll. Fingers seldom
-        // lift together, and the last one up must not throw the pointer.
+        // lift together, and the last one up must not throw the pointer. While
+        // steering, it is the edge of a hand, and nothing.
+        clearTimeout(this._stroke.timer);
         this._stroke.scroll = true;
       }
     });
@@ -1380,6 +1467,11 @@ class LgTvMiniRemote extends HTMLElement {
       finger.t = ev.timeStamp;
       this._placeDot(finger);
 
+      if (stroke.steer) {
+        if (ev.pointerId === stroke.id) this._moveSteer(stroke.steer, finger);
+        return;
+      }
+
       if (stroke.scroll) {
         // The fingers' midpoint moves by this finger's share. What is under
         // the pointer follows the fingers, as a page does on the phone itself.
@@ -1397,8 +1489,13 @@ class LgTvMiniRemote extends HTMLElement {
 
       stroke.held.x += dx * gain;
       stroke.held.y += dy * gain;
-      const far = Math.hypot(ev.clientX - stroke.x0, ev.clientY - stroke.y0) > TAP_SLOP;
-      if (far || ev.timeStamp - stroke.t0 >= TAP_MS) {
+      const far = Math.hypot(ev.clientX - stroke.x0, ev.clientY - stroke.y0);
+      if (stroke.still && far > STILL_SLOP) {
+        // It moved: this stroke is the pointer's to its end, pauses included.
+        stroke.still = false;
+        clearTimeout(stroke.timer);
+      }
+      if (far > TAP_SLOP || (!stroke.still && ev.timeStamp - stroke.t0 >= TAP_MS)) {
         stroke.moving = true;
         this._addTravel("move", stroke.held.x, stroke.held.y);
       }
@@ -1415,16 +1512,19 @@ class LgTvMiniRemote extends HTMLElement {
       this._fingers.delete(ev.pointerId);
 
       const stroke = this._stroke;
+      if (stroke?.steer && ev.pointerId === stroke.id) this._endSteer(stroke.steer);
       if (this._fingers.size > 0 || !stroke) return;
+      clearTimeout(stroke.timer);
       // The phone rocks as the finger lifts: the air mouse waits for it to settle.
       if (this._air) this._air.holdUntil = performance.now() + AIR_SETTLE_MS;
       const tap =
         ev.type === "pointerup" &&
         !stroke.moving &&
         !stroke.scroll &&
+        !stroke.steer &&
         ev.timeStamp - stroke.t0 < TAP_MS;
       this._stroke = null;
-      if (tap) this._click(surface);
+      if (tap) this._tap(surface);
     };
     surface.addEventListener("pointerup", lift);
     surface.addEventListener("pointercancel", lift);
@@ -1450,51 +1550,124 @@ class LgTvMiniRemote extends HTMLElement {
     finger.dot.style.transform = `translate(${x}px, ${y}px)`;
   }
 
+  /**
+   * A finger held still long enough: from here to its end this stroke steers.
+   *
+   * The phone vibrates, because the eyes are on the TV: that one tick is what
+   * says the next push presses arrow keys instead of moving the pointer.
+   * Where the finger is now is the centre it is pushed from.
+   */
+  _startSteer(stroke) {
+    const finger = this._fingers.get(stroke.id);
+    if (this._stroke !== stroke || !finger || !this._isOn()) return;
+
+    const compass = document.createElement("div");
+    compass.className = "compass";
+    compass.innerHTML = ["up", "down", "left", "right"]
+      .map((dir) => `<ha-icon class="${dir}" icon="mdi:chevron-${dir}"></ha-icon>`)
+      .join("");
+    // Under the finger's own dot.
+    finger.dot.before(compass);
+
+    stroke.steer = { node: compass, compass, x0: finger.x, y0: finger.y, dir: null, speed: 0, timer: 0 };
+    this._placeDot({ x: finger.x, y: finger.y, box: finger.box, dot: compass });
+    window.dispatchEvent(new CustomEvent("haptic", { detail: "medium" }));
+  }
+
+  /** The steering finger moves: work out which way it pushes, and how far. */
+  _moveSteer(steer, finger) {
+    let x = finger.x - steer.x0;
+    let y = finger.y - steer.y0;
+    const far = Math.hypot(x, y);
+    if (far > STEER_FULL) {
+      // The centre comes along, staying STEER_FULL behind the finger.
+      x *= STEER_FULL / far;
+      y *= STEER_FULL / far;
+      steer.x0 = finger.x - x;
+      steer.y0 = finger.y - y;
+      this._placeDot({ x: steer.x0, y: steer.y0, box: finger.box, dot: steer.compass });
+    }
+
+    const across = Math.abs(x);
+    const along = Math.abs(y);
+    let sideways = across > along;
+    if (steer.dir === "left" || steer.dir === "right") sideways = across * STEER_AXIS > along;
+    else if (steer.dir) sideways = across > along * STEER_AXIS;
+
+    const push = sideways ? across : along;
+    let dir = null;
+    if (push >= (steer.dir ? STEER_RELEASE : STRIP_DEAD)) {
+      if (sideways) dir = x > 0 ? "right" : "left";
+      else dir = y > 0 ? "down" : "up";
+    }
+
+    for (const icon of steer.compass.children) {
+      icon.classList.toggle("on", icon.classList.contains(dir));
+    }
+    this._pushArrow(steer, dir, (push - STRIP_DEAD) / (STEER_FULL - STRIP_DEAD));
+  }
+
+  /** The steering finger lifts: the presses stop. */
+  _endSteer(steer) {
+    this._pushArrow(steer, null, 0);
+    steer.compass.remove();
+  }
+
+  /**
+   * Point a joystick, the strip or a steering finger, at an arrow key, or at
+   * nothing. A new direction presses at once and starts the repeats; nothing
+   * stops them. `speed`, from 0 to 1, is read at every press, so pushing
+   * further speeds them up while they run.
+   */
+  _pushArrow(stick, dir, speed) {
+    stick.speed = Math.min(1, Math.max(0, speed));
+    if (dir === stick.dir) return;
+    stick.dir = dir;
+    clearTimeout(stick.timer);
+    if (dir) this._pressArrow(stick);
+  }
+
+  /**
+   * Press the key a joystick points at, and come back for the next press
+   * after a wait that shrinks as the push grows. A repeat that finds the TV
+   * still busy with an earlier press is skipped, so that letting go stops the
+   * TV too.
+   *
+   * No press vibrates the phone: the TV itself shows it, and a tick for each
+   * was a rattle.
+   */
+  _pressArrow(stick, repeat = false) {
+    if (!repeat || this._queued === 0) {
+      this._arrowed = true;
+      this._press(PAD_KEYS.find((key) => key.id === stick.dir), stick.node, null);
+    }
+    this._airIdle();
+    const wait = STRIP_SLOW_MS - (STRIP_SLOW_MS - STRIP_FAST_MS) * stick.speed;
+    stick.timer = setTimeout(() => this._pressArrow(stick, true), wait);
+  }
+
   /** A thumb lands on the strip. */
   _startStrip(ev, strip) {
     const thumb = strip.querySelector(".strip-thumb");
     // How far the grip may follow before it reaches an end of the track.
     const reach = Math.max(0, (strip.clientHeight - thumb.offsetHeight) / 2);
-    this._strip = { id: ev.pointerId, strip, thumb, reach, y0: ev.clientY, push: 0, dir: 0, timer: 0 };
+    this._strip = { id: ev.pointerId, node: strip, thumb, reach, y0: ev.clientY, dir: null, speed: 0, timer: 0 };
     strip.classList.add("dragging");
   }
 
   /**
-   * The thumb moves along the strip. Crossing into a push presses at once and
-   * starts the repeats; coming back inside STRIP_DEAD stops them. How fast
-   * they come is read at every press, so pushing further speeds them up
-   * while they run.
+   * The thumb moves along the strip: the grip follows it, and past STRIP_DEAD
+   * it pushes. Coming back inside stops the presses.
    */
   _moveStrip(ev) {
     const drag = this._strip;
-    drag.push = ev.clientY - drag.y0;
-    const offset = Math.max(-drag.reach, Math.min(drag.reach, drag.push));
+    const push = ev.clientY - drag.y0;
+    const offset = Math.max(-drag.reach, Math.min(drag.reach, push));
     drag.thumb.style.transform = `translateY(${offset}px)`;
 
-    const dir = Math.abs(drag.push) < STRIP_DEAD ? 0 : Math.sign(drag.push);
-    if (dir === drag.dir) return;
-    drag.dir = dir;
-    clearTimeout(drag.timer);
-    drag.timer = 0;
-    if (dir) this._stripPress();
-  }
-
-  /**
-   * Press once in the direction the strip is pushed, and come back for the
-   * next press after a wait that shrinks as the push grows. The presses share
-   * the card's own queue, which drops them rather than let a slow TV fall
-   * behind. The strip does not vibrate the phone: the grip under the thumb
-   * and the TV itself show it took hold, and a tick per press was a rattle.
-   */
-  _stripPress() {
-    const drag = this._strip;
-    if (!drag || !drag.dir) return;
-    const key = PAD_KEYS.find((candidate) => candidate.id === (drag.dir > 0 ? "down" : "up"));
-    this._press(key, drag.strip, null);
-
-    const t = Math.min(1, (Math.abs(drag.push) - STRIP_DEAD) / (STRIP_FULL - STRIP_DEAD));
-    const wait = STRIP_SLOW_MS - (STRIP_SLOW_MS - STRIP_FAST_MS) * Math.max(0, t);
-    drag.timer = setTimeout(() => this._stripPress(), wait);
+    const far = Math.abs(push);
+    const dir = far < STRIP_DEAD ? null : push > 0 ? "down" : "up";
+    this._pushArrow(drag, dir, (far - STRIP_DEAD) / (STRIP_FULL - STRIP_DEAD));
   }
 
   /** The thumb lifts: the presses stop and the grip springs back. */
@@ -1502,8 +1675,8 @@ class LgTvMiniRemote extends HTMLElement {
     const drag = this._strip;
     if (!drag) return;
     this._strip = null;
-    clearTimeout(drag.timer);
-    drag.strip.classList.remove("dragging");
+    this._pushArrow(drag, null, 0);
+    drag.node.classList.remove("dragging");
     drag.thumb.style.transform = "";
     if (this._air) this._air.holdUntil = performance.now() + AIR_SETTLE_MS;
   }
@@ -1511,6 +1684,8 @@ class LgTvMiniRemote extends HTMLElement {
   /** Drop the stroke in progress, and whatever of it is not sent yet. */
   _endStroke() {
     this._endStrip();
+    clearTimeout(this._stroke?.timer);
+    if (this._stroke?.steer) this._endSteer(this._stroke.steer);
     for (const finger of this._fingers.values()) finger.dot.remove();
     this._fingers.clear();
     this._stroke = null;
@@ -1556,6 +1731,9 @@ class LgTvMiniRemote extends HTMLElement {
       last: null,
       // Readings before this time move nothing: a finger was on the touchpad.
       holdUntil: 0,
+      // How far the phone has turned while the pointer waits after the arrow
+      // keys, in degrees: see AIR_WAKE_DEGREES.
+      wander: { x: 0, y: 0 },
       idle: 0,
       firstReading: 0,
       seen: false,
@@ -1630,7 +1808,10 @@ class LgTvMiniRemote extends HTMLElement {
     if (!last) return;
     // A finger on the touchpad holds the pointer still, so a tap clicks where
     // the phone aimed; its own strokes still move the pointer.
-    if (this._fingers.size > 0 || this._strip || now < air.holdUntil) return;
+    if (this._fingers.size > 0 || this._strip || now < air.holdUntil) {
+      air.wander = { x: 0, y: 0 };
+      return;
+    }
     if (Math.abs(ev.beta) > AIR_MAX_PITCH) return;
 
     let turn = ev.alpha - last.alpha;
@@ -1640,6 +1821,13 @@ class LgTvMiniRemote extends HTMLElement {
     const tilt = ev.beta - last.beta;
 
     const seconds = Math.max(now - last.t, 1) / 1000;
+    if (this._arrowed) {
+      const kept = Math.exp(-seconds / AIR_WAKE_SECONDS);
+      air.wander.x = air.wander.x * kept + turn;
+      air.wander.y = air.wander.y * kept + tilt;
+      if (Math.hypot(air.wander.x, air.wander.y) < AIR_WAKE_DEGREES) return;
+    }
+
     const speed = Math.hypot(turn, tilt) / seconds;
     if (speed < AIR_DEADZONE) return;
 
@@ -1675,6 +1863,8 @@ class LgTvMiniRemote extends HTMLElement {
 
   /** Gather pointer travel, to be sent with the next frame. */
   _addTravel(kind, x, y) {
+    // The pointer is back in use: a tap clicks where it is again.
+    this._arrowed = false;
     const travel = this._travel[kind];
     travel.x += x;
     travel.y += y;
@@ -1731,6 +1921,16 @@ class LgTvMiniRemote extends HTMLElement {
       // The connection to Home Assistant is down. This travel is lost, and the
       // finger's next move tries again.
     }
+  }
+
+  /**
+   * A tap: click where the pointer is, or, when the arrow keys were the last
+   * to move, press OK on what they left focused. The pointer is then still
+   * somewhere else, and clicking there would open the wrong thing.
+   */
+  _tap(surface) {
+    if (this._arrowed) this._press(PAD_KEYS.find((key) => key.id === "ok"), surface, "light");
+    else this._click(surface);
   }
 
   /** Click where the pointer is, after all the travel before the tap. */

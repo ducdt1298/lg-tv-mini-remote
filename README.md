@@ -158,7 +158,8 @@ for the TV's pointer, the one the Magic Remote moves. It works like a laptop's:
 | Gesture | On the TV |
 | ------- | --------- |
 | Drag one finger | Moves the pointer. A slow stroke moves it little, for aiming at a small target; a fast one sends it across the screen. |
-| Tap | Clicks where the pointer is. |
+| Tap | Clicks where the pointer is. Right after the arrow keys were used, from the strip or by holding and pushing, it presses **OK** instead. |
+| Hold still for half a second, then push | Presses the arrow key of that direction: **Up**, **Down**, **Left** or **Right**. See [below](#arrow-keys-without-looking). |
 | Push the strip on the right edge | Presses **Down**, or **Up**, with the thumb of the hand holding the phone, like a spring-loaded joystick: a nudge presses once, a push held down keeps pressing, faster the further it is pushed, up to about two and a half presses a second, as fast as a TV app moves its focus. Let go and it stops. It does not vibrate the phone. |
 | Drag two fingers | Scrolls what is under the pointer, which follows the fingers as a page does on the phone. |
 
@@ -168,6 +169,30 @@ presses the arrow keys rather than scrolling, because many TV apps, YouTube
 among them, take no scrolling from the pointer at all and move with the arrow
 keys only; every app takes those. Two fingers still scroll, which suits the
 home screen and the web browser.
+
+### Arrow keys without looking
+
+Lying back with the phone in one hand and the eyes on the TV, the strip is hard
+to find, and it knows only up and down. So the arrow keys are under the finger
+wherever it is: hold still anywhere on the touchpad for half a second, until
+the phone vibrates once, then push.
+
+- **It is a joystick.** A short push presses once. Held there, it keeps
+  pressing, faster the further it is pushed, at the strip's own pace. Push
+  another way without lifting to change direction; lift to stop.
+- **A push may lean.** It keeps to the axis it started on until it clearly
+  turns to the other, so a slanted push down does not press Right.
+- **Holding and lifting without a push does nothing**, so a tap that was too
+  slow is only lost, never something else.
+- **A finger that moves before the half second moves the pointer**, and goes on
+  doing so until it lifts, however long it pauses on the way.
+
+After the arrow keys, what they reached has the focus while the pointer is still
+somewhere else. So the next tap presses **OK** on it rather than clicking, until
+the pointer moves again. The air mouse waits too: it takes a clear turn of the
+phone, about 8°, to bring the pointer back, and a trembling hand does not.
+
+<img src="docs/touchpad-arrows.png" width="390" alt="A finger held on the touchpad and pushed right: four arrows around it, the right one lit">
 
 Unlike the keys, the touchpad acts from the first touch, so the page cannot be
 scrolled from it: scroll from the keys or around the card instead. While the TV
@@ -180,9 +205,9 @@ each finger while it is down.
 
 Until it is first touched on a device, the gestures, and on a phone the air
 mouse, are spelled out over its middle. The first touch fades them out, and
-the browser remembers: they do not come back on that device. To see them
-again, remove `lg-tv-mini-remote:touchpad-guide-seen` from the site's local
-storage.
+the browser remembers: they do not come back on that device until a release
+adds a gesture. To see them again, remove
+`lg-tv-mini-remote:touchpad-guide-seen-2` from the site's local storage.
 
 The touchpad's words follow the language of whoever is signed in to Home
 Assistant (**Profile → Language**). They are in Vietnamese for someone who has
@@ -208,8 +233,8 @@ turn aims; a quick one crosses the screen.
   Escape, closes the sheet and turns the air mouse off.
 - **Tap to click.** While a finger is on the sheet the pointer stops following
   the phone, and for a moment after it lifts, so a tap clicks where the phone
-  was aiming rather than where the tap rocked it. Dragging a finger still
-  moves the pointer, and two fingers still scroll, as on the touchpad.
+  was aiming rather than where the tap rocked it. Every gesture of the
+  touchpad works here too: dragging, holding and pushing, two fingers.
 - A hand holding still trembles. Turns slower than 1.5° a second are taken for
   that and move nothing.
 - It turns itself off when the TV turns off, when the page is left or hidden,
@@ -272,8 +297,8 @@ with the full error, at the first touch.
   merging moves that pile up while an earlier one is still going out. A large
   move goes to the TV as steps of at most 40 pixels spread over one frame,
   because webOS moves its pointer non-linearly for large ones.
-- Until a touch has moved more than 10 pixels or lasted 0.35 s it might still
-  be a tap, so the pointer waits. A tap then clicks exactly where the pointer
+- Until a touch has moved more than 10 pixels or lasted 0.5 s it might still be
+  a tap, so the pointer waits. A tap then clicks exactly where the pointer
   was, not a few pixels off.
 
 ## Troubleshooting
@@ -286,6 +311,7 @@ with the full error, at the first touch.
 | An error toast on every press | The TV is on but the integration has lost it, often because the TV changed IP address. Reserve an address for it on the router, then **Reconfigure** the integration entry. |
 | No touchpad under the keys | The backend is not loaded: check for `lg_tv_mini_remote:` in `configuration.yaml` and for errors about it in the log, and restart Home Assistant after installing it. The console banner should read 1.2.0 or later. |
 | The pointer moves too slowly, too fast, or scrolls the wrong way | The touchpad's feel is set by the constants near the top of `dist/lg-tv-mini-remote.js`: `GAIN_MIN` and `GAIN_MAX` for the pointer, `SCROLL_PX` for scrolling. |
+| Arrow keys instead of the pointer, or the other way round | A finger that rests for half a second before it moves presses arrow keys; one that moves first moves the pointer. `TAP_MS` near the top of `dist/lg-tv-mini-remote.js` is that half second. |
 | No *Air mouse* switch | It is shown only on touch devices, where the browser can report which way the device points. A desktop browser has no switch. |
 | The air mouse drifts, or moves the wrong way | Hold the phone screen up with its top towards the TV: the pointer follows the direction of the top edge. Drift with the phone held still means `AIR_DEADZONE` is too low for that phone's sensors. |
 
