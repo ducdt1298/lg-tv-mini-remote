@@ -2,10 +2,10 @@
 
 The keys an LG webOS TV is actually driven with — power, volume, the arrows,
 OK, Back and Home — as one small card that sits in a room view, with a
-touchpad under them for the TV's pointer, and on a phone an air mouse that
-moves it by pointing the phone.
+touchpad under them for the TV's pointer, on a phone an air mouse that moves
+it by pointing the phone, and the phone's own keyboard for typing on the TV.
 
-![The card, with the TV on: the keys, and the touchpad under them with its Air mouse switch](docs/card.png)
+![The card, with the TV on: the keys, and the touchpad under them with its Air mouse and Keyboard keys](docs/card.png)
 
 ## Why this exists
 
@@ -246,11 +246,37 @@ turn aims; a quick one crosses the screen.
   stays off; allow it again in the browser's or the app's settings. A device
   with no motion sensor says so too.
 
-<img src="docs/air-mouse-sheet.png" width="320" alt="The air mouse sheet: the whole screen is a touchpad, with power, Home, Back and the volume along the bottom">
+<img src="docs/air-mouse-sheet.png" width="320" alt="The air mouse sheet: the whole screen is a touchpad, with power, Home, Back, the keyboard and the volume along the bottom">
 
 Its feel is set by the `AIR_*` constants near the top of
 `dist/lg-tv-mini-remote.js`: `AIR_GAIN` and the boosts for speed, and
 `AIR_DEADZONE` for how still is still.
+
+### Typing
+
+Searching by arrowing round the TV's own on-screen keyboard is slow. The round
+**Keyboard** key in the touchpad's bottom left corner, beside the air mouse's,
+opens a sheet over the whole screen with a text field, and the phone's own
+keyboard comes up with it, Vietnamese and its accents included. The air mouse's
+sheet has the same key in its bottom row.
+
+- **Open the text field on the TV first**, such as YouTube's search box: the
+  text goes into whatever field is open there.
+- **Type, then Done** (or the keyboard's own Done key). The whole text replaces
+  what that field held, and the TV's Enter is pressed after it, which runs a
+  search. Done with nothing typed just closes the sheet; so does ✕.
+- Nothing is sent while typing, only at Done, so a slow link or a typo on the
+  way never shows on the TV.
+- While the sheet is up the air mouse rests: the phone is being held to type,
+  not to point.
+
+<img src="docs/keyboard-sheet.png" width="320" alt="The keyboard sheet: a text field holding what was typed, and Done under it">
+
+It goes through `webostv.command` and the TV's input method service
+(`com.webos.service.ime/insertText`, then `sendEnterKey`), so it needs nothing
+from the backend. If nothing appears on the TV, the field there was not open,
+or that app takes no text from outside; Home Assistant shows the TV's own error
+if it refused.
 
 ### The backend
 
@@ -313,6 +339,7 @@ with the full error, at the first touch.
 | No touchpad under the keys | The backend is not loaded: check for `lg_tv_mini_remote:` in `configuration.yaml` and for errors about it in the log, and restart Home Assistant after installing it. The console banner should read 1.2.0 or later. |
 | The pointer moves too slowly, too fast, or scrolls the wrong way | The touchpad's feel is set by the constants near the top of `dist/lg-tv-mini-remote.js`: `GAIN_MIN` and `GAIN_MAX` for the pointer, `SCROLL_PX` for scrolling. |
 | Arrow keys instead of the pointer, or the other way round | A finger that rests for half a second before it moves presses arrow keys; one that moves first moves the pointer. `TAP_MS` near the top of `dist/lg-tv-mini-remote.js` is that half second. |
+| *Done* on the keyboard sheet puts nothing on the TV | Open the text field on the TV first: the text goes into the field that is open there. Some apps take no text from outside their own on-screen keyboard. |
 | No *Air mouse* switch | It is shown only on touch devices, where the browser can report which way the device points. A desktop browser has no switch. |
 | The air mouse drifts, or moves the wrong way | Hold the phone screen up with its top towards the TV: the pointer follows the direction of the top edge. Drift with the phone held still means `AIR_DEADZONE` is too low for that phone's sensors. |
 

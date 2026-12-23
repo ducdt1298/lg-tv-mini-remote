@@ -25,13 +25,17 @@
  * the TV. While it is loaded the card draws a touchpad under the keys; without
  * it the card is what it was.
  *
+ * Text typed on the phone's own keyboard goes to the TV through webostv.command
+ * and the TV's input method service, which writes into whatever text field is
+ * open on the TV.
+ *
  * Plain DOM by design: no build step, no bundler, and nothing fetched from
  * outside, which Home Assistant's content security policy would block. Colours
  * come from Home Assistant's own CSS custom properties, so the card follows the
  * active theme.
  */
 
-const VERSION = "1.6.1";
+const VERSION = "1.7.0";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -170,6 +174,13 @@ const AIR_WAKE_SECONDS = 1;
 // the card concludes it has no motion sensor to give.
 const AIR_FIRST_READING_MS = 1500;
 
+// The TV's input method: what the keyboard sheet sends through webostv.command.
+// insertText with replace clears the text field open on the TV and writes the
+// text in its place; sendEnterKey then submits it, as the TV's own keyboard
+// does.
+const IME_INSERT = "com.webos.service.ime/insertText";
+const IME_ENTER = "com.webos.service.ime/sendEnterKey";
+
 // How long a message on the touchpad stays.
 const NOTICE_MS = 4000;
 
@@ -187,6 +198,8 @@ const TOUCHPAD_TEXT = {
     airNoSensor: "This device reports no motion sensor",
     sheetHint: "Point at the TV · Tap: click · Hold and push: arrows",
     close: "Close",
+    keyboard: "Keyboard",
+    done: "Done",
   },
   vi: {
     label: "Touchpad",
@@ -200,6 +213,8 @@ const TOUCHPAD_TEXT = {
     airNoSensor: "Máy này không có cảm biến chuyển động",
     sheetHint: "Chỉ về TV · Chạm: click · Giữ rồi kéo: mũi tên",
     close: "Đóng",
+    keyboard: "Bàn phím",
+    done: "Xong",
   },
 };
 
@@ -240,7 +255,8 @@ const KEYS = [...PAD_KEYS, ...SIDE_KEYS, ...VOLUME_KEYS];
 
 // The keys along the bottom of the air mouse's sheet, left to right: what is
 // still wanted while pointing, without going back to the card.
-const SHEET_KEYS = ["power", "home", "back", "volume_down", "volume_up"];
+// "keyboard" is not a key of the TV's: it opens the keyboard sheet.
+const SHEET_KEYS = ["power", "home", "back", "keyboard", "volume_down", "volume_up"];
 
 const STYLES = `
   :host { display: block; height: 100%; }
@@ -747,12 +763,13 @@ const STYLES = `
     border-color: var(--primary-color);
   }
 
-  /* A short message along the bottom edge, such as a refused sensor. */
+  /* A short message near the bottom edge, such as a refused sensor, above the
+     round keys in the corner so they do not cover its start. */
   .notice {
     position: absolute;
     left: 12px;
-    right: 12px;
-    bottom: 10px;
+    right: 52px;
+    bottom: 56px;
     padding: 6px 10px;
     border-radius: 8px;
     text-align: center;
@@ -838,7 +855,7 @@ const STYLES = `
 
   .sheet-keys {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 10px;
     padding: 0 16px 16px;
   }
@@ -847,6 +864,58 @@ const STYLES = `
     height: 60px;
     border-radius: 999px;
     --mdc-icon-size: 28px;
+  }
+
+  /* The keyboard key: the air mouse's neighbour, or in its place where the
+     device has no air mouse. */
+  .kbd {
+    position: absolute;
+    z-index: 3;
+    left: 8px;
+    bottom: 8px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--card-background-color, #fff);
+    --mdc-icon-size: 22px;
+  }
+
+  .air + .kbd {
+    left: 56px;
+  }
+
+  /* The keyboard sheet: the phone's keyboard takes the bottom of the screen,
+     so the field and Done sit at the top, under the bar. */
+  .type-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+  }
+
+  /* 16px or more, or iOS zooms the page in when the field takes the focus. */
+  .type-field {
+    height: 56px;
+    box-sizing: border-box;
+    padding: 0 14px;
+    border: 2px solid var(--primary-color);
+    border-radius: 14px;
+    outline: none;
+    background: var(--card-background-color, #fff);
+    color: var(--primary-text-color);
+    font: inherit;
+    font-size: 1.1rem;
+  }
+
+  .type-done {
+    height: 52px;
+    gap: 8px;
+    border: none;
+    border-radius: 999px;
+    background: var(--primary-color);
+    color: var(--text-primary-color, #fff);
+    font-size: 1rem;
+    --mdc-icon-size: 22px;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -905,6 +974,8 @@ class LgTvMiniRemote extends HTMLElement {
     this._air = null;
     // The air mouse's full-screen sheet, and its keys as { key, node }.
     this._sheet = null;
+    // The keyboard sheet, over the dashboard or over the air mouse's.
+    this._typeSheet = null;
     this._sheetNodes = [];
     this._onOrientation = (ev) => this._airMove(ev);
     this._onVisibility = () => {
@@ -958,6 +1029,7 @@ class LgTvMiniRemote extends HTMLElement {
     this._release();
     this._endStroke();
     this._airOff();
+    if (this._typeSheet?.open) this._typeSheet.close();
   }
 
   getCardSize() {
@@ -1032,7 +1104,8 @@ class LgTvMiniRemote extends HTMLElement {
         </div>
         ${this._touchpad ? this._surfaceMarkup() : ""}
       </ha-card>
-      ${this._touchpad && this._airAvailable() ? this._sheetMarkup() : ""}`;
+      ${this._touchpad && this._airAvailable() ? this._sheetMarkup() : ""}
+      ${this._touchpad ? this._typeSheetMarkup() : ""}`;
 
     this._nodes.clear();
     for (const key of KEYS) {
@@ -1045,8 +1118,21 @@ class LgTvMiniRemote extends HTMLElement {
     if (this._surface) this._bindSurface(this._surface);
     this.shadowRoot.querySelector(".air")?.addEventListener("click", () => this._toggleAir());
 
+    // The keyboard sheet, opened from the touchpad's key or the air mouse's.
+    this._typeSheet = this.shadowRoot.querySelector("dialog.type-sheet");
+    if (this._typeSheet) {
+      for (const key of this.shadowRoot.querySelectorAll(".kbd, .sheet-keys .keyboard")) {
+        key.addEventListener("click", () => this._openTyping());
+      }
+      this._typeSheet.querySelector(".type-close").addEventListener("click", () => this._typeSheet.close());
+      this._typeSheet.querySelector(".type-form").addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        this._sendTyping();
+      });
+    }
+
     // The air mouse's sheet: its own tap area and its own copies of a few keys.
-    this._sheet = this.shadowRoot.querySelector("dialog.sheet");
+    this._sheet = this.shadowRoot.querySelector("dialog.air-sheet");
     this._sheetNodes = [];
     if (this._sheet) {
       this._bindSurface(this._sheet.querySelector(".sheet-pad"));
@@ -1089,12 +1175,16 @@ class LgTvMiniRemote extends HTMLElement {
           <ha-icon icon="mdi:cellphone-wireless"></ha-icon>
         </button>`
       : "";
+    const keyboard = `<button type="button" class="kbd"
+        aria-label="${text.keyboard}" title="${text.keyboard}">
+        <ha-icon icon="mdi:keyboard-outline"></ha-icon>
+      </button>`;
     return `<div class="surface${guide ? " guided" : ""}"
         title="${text.move}. ${text.click}. ${text.steer}. ${text.scroll}.">
       <div class="label"><ha-icon icon="mdi:gesture-swipe"></ha-icon>${text.label}</div>
       <div class="strip" aria-hidden="true"><div class="strip-thumb"></div></div>
       ${guide}
-      ${airSwitch}
+      ${airSwitch}${keyboard}
     </div>`;
   }
 
@@ -1108,7 +1198,7 @@ class LgTvMiniRemote extends HTMLElement {
    */
   _sheetMarkup() {
     const text = this._text();
-    return `<dialog class="sheet" aria-label="${text.air}" tabindex="-1">
+    return `<dialog class="sheet air-sheet" aria-label="${text.air}" tabindex="-1">
       <div class="sheet-bar">
         <ha-icon icon="mdi:cellphone-wireless"></ha-icon>
         <div class="sheet-heading">
@@ -1121,13 +1211,49 @@ class LgTvMiniRemote extends HTMLElement {
       </div>
       <div class="surface sheet-pad"><div class="strip" aria-hidden="true"><div class="strip-thumb"></div></div></div>
       <div class="sheet-keys">
-        ${SHEET_KEYS.map((id) => this._sheetKey(KEYS.find((key) => key.id === id))).join("")}
+        ${SHEET_KEYS.map((id) => this._sheetKey(KEYS.find((key) => key.id === id) ?? this._keyboardKey())).join("")}
       </div>
+    </dialog>`;
+  }
+
+  /** The keyboard key of the air mouse's sheet, which opens the keyboard. */
+  _keyboardKey() {
+    return { id: "keyboard", icon: "mdi:keyboard-outline", label: this._text().keyboard };
+  }
+
+  /**
+   * The keyboard sheet, over the whole screen, with a field for the phone's
+   * keyboard and Done, which sends what was typed to the TV. Nothing else:
+   * the phone's keyboard takes half the screen, and what is left is for
+   * seeing what was typed.
+   */
+  _typeSheetMarkup() {
+    const text = this._text();
+    return `<dialog class="sheet type-sheet" aria-label="${text.keyboard}">
+      <div class="sheet-bar">
+        <ha-icon icon="mdi:keyboard-outline"></ha-icon>
+        <div class="sheet-heading"><div class="sheet-title">${text.keyboard}</div></div>
+        <button type="button" class="sheet-close type-close" aria-label="${text.close}" title="${text.close}">
+          <ha-icon icon="mdi:close"></ha-icon>
+        </button>
+      </div>
+      <form class="type-form">
+        <input class="type-field" type="text" enterkeyhint="done" autocomplete="off"
+          autocapitalize="off" spellcheck="false" aria-label="${text.keyboard}">
+        <button type="submit" class="type-done">
+          <ha-icon icon="mdi:keyboard-return"></ha-icon>${text.done}
+        </button>
+      </form>
     </dialog>`;
   }
 
   /** A key of the sheet: the same key as on the card, drawn larger. */
   _sheetKey(key) {
+    if (key.id === "keyboard") {
+      return `<button type="button" class="keyboard" aria-label="${key.label}" title="${key.label}">
+        <ha-icon icon="${key.icon}"></ha-icon>
+      </button>`;
+    }
     return `<button type="button" class="${key.id}" data-sheet-key="${key.id}"
       aria-label="${key.label}" title="${key.label}">
       <ha-icon icon="${key.icon}"></ha-icon>
@@ -1228,6 +1354,10 @@ class LgTvMiniRemote extends HTMLElement {
       this._surface.classList.toggle("off", !on);
       const air = this.shadowRoot.querySelector(".air");
       if (air) air.disabled = !on;
+      for (const key of this.shadowRoot.querySelectorAll(".kbd, .sheet-keys .keyboard")) {
+        key.disabled = !on;
+      }
+      if (!on && this._typeSheet?.open) this._typeSheet.close();
       if (!on) {
         this._arrowed = false;
         this._endStroke();
@@ -1397,7 +1527,7 @@ class LgTvMiniRemote extends HTMLElement {
       if (!this._isOn()) return;
       // The air mouse's switch sits on the touchpad but is a key of its own.
       // Checked before the capture below, which would take its click away.
-      if (ev.composedPath().some((node) => node.classList?.contains("air"))) return;
+      if (ev.composedPath().some((node) => node.classList?.contains("air") || node.classList?.contains("kbd"))) return;
       // Every move of this finger comes here, even past the touchpad's edge.
       surface.setPointerCapture(ev.pointerId);
       this._dismissGuide(surface);
@@ -1795,6 +1925,12 @@ class LgTvMiniRemote extends HTMLElement {
     const last = air.last;
     air.last = { alpha: ev.alpha, beta: ev.beta, t: now };
     if (!last) return;
+    // While the keyboard sheet is up the phone is held to type, not to point,
+    // and the time spent typing is use, not idleness.
+    if (this._typeSheet?.open) {
+      this._airIdle();
+      return;
+    }
     // A finger on the touchpad holds the pointer still, so a tap clicks where
     // the phone aimed; its own strokes still move the pointer.
     if (this._fingers.size > 0 || this._strip || now < air.holdUntil) {
@@ -1825,6 +1961,46 @@ class LgTvMiniRemote extends HTMLElement {
     const gain = AIR_GAIN * Math.min(AIR_BOOST_MAX, AIR_BOOST_MIN + speed / AIR_SPEED_FULL);
     this._addTravel("move", -turn * gain, -tilt * gain);
     this._airIdle();
+  }
+
+  /**
+   * Open the keyboard sheet, empty, with the phone's keyboard up.
+   *
+   * The field takes the focus inside the tap that opened the sheet: iOS shows
+   * its keyboard only for a focus that a tap asked for.
+   */
+  _openTyping() {
+    const sheet = this._typeSheet;
+    if (!sheet || sheet.open || !this._isOn()) return;
+    const field = sheet.querySelector(".type-field");
+    field.value = "";
+    sheet.showModal();
+    field.focus();
+  }
+
+  /**
+   * Done: write what was typed into the text field open on the TV, in place
+   * of what it held, and submit it. Nothing typed just closes the sheet.
+   *
+   * The sheet closes at once, before the TV answers: it has shown what it was
+   * for, and a failure is Home Assistant's own toast, in the integration's
+   * words.
+   */
+  async _sendTyping() {
+    const sheet = this._typeSheet;
+    const text = sheet.querySelector(".type-field").value;
+    sheet.close();
+    if (!text || !this._hass) return;
+
+    const entity_id = this._config.entity;
+    const command = (name, payload) =>
+      this._hass.callService("webostv", "command", { entity_id, command: name, ...(payload ? { payload } : {}) });
+    try {
+      await command(IME_INSERT, { text, replace: true });
+      await command(IME_ENTER);
+    } catch (err) {
+      console.warn(`${CARD_TYPE}: typing failed`, err);
+    }
   }
 
   /** Show a short message along the bottom of the touchpad. */
