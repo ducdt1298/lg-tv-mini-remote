@@ -31,7 +31,7 @@
  * active theme.
  */
 
-const VERSION = "1.6.0";
+const VERSION = "1.6.1";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -98,32 +98,29 @@ const SCROLL_PX = 120;
 // many TV apps, YouTube among them, take no scrolling from the pointer and
 // move with the arrow keys only.
 //
-// It works like a spring-loaded joystick: pushed past STRIP_DEAD pixels from
-// where the thumb landed, it presses Down (or Up) at once, then again and
-// again for as long as it is held there. The further the push, the faster:
-// from one press every STRIP_SLOW_MS to one every STRIP_FAST_MS, reached at
-// STRIP_FULL pixels. Let go, or bring the thumb back, and it stops. So a nudge
-// is one step, and a long list is one held push.
+// It works like a spring-loaded joystick whose centre is where the thumb
+// landed: pushed past ARROW_DEAD pixels from there, it presses Down (or Up) at
+// once, then again every ARROW_REPEAT_MS for as long as it is held there. Let
+// go, or bring the thumb back, and it stops. So a nudge is one step, and a
+// long list is one held push.
 //
-// The fastest is two and a half presses a second. A TV app moves its focus no
-// faster than its own animation allows, YouTube's included, so presses beyond
-// that only pile up without moving the TV any quicker.
-const STRIP_DEAD = 12;
-const STRIP_FULL = 90;
-const STRIP_SLOW_MS = 900;
-const STRIP_FAST_MS = 400;
+// The pace is the same however far the push goes: a steady beat is what lets
+// a hand count the steps with the eyes on the TV. Two a second is slower than
+// a TV app can move its focus, YouTube's included, so the TV never falls
+// behind and stops the moment the thumb lets go.
+//
+// A push is let go at ARROW_RELEASE, short of where it began, so a thumb that
+// trembles at the edge of the dead zone does not press twice.
+const ARROW_DEAD = 12;
+const ARROW_RELEASE = 6;
+const ARROW_REPEAT_MS = 500;
 
 // Steering, by holding still anywhere on the touchpad and then pushing, is the
 // same joystick in four directions, for a thumb that cannot look for the
-// strip. It starts at STRIP_DEAD too, and reaches its fastest at STEER_FULL.
-//
-// The centre is dragged along by a finger that goes further than STEER_FULL,
-// so turning back is never a longer way than that. A push is let go at
-// STEER_RELEASE, short of where it began, and changes axis only once it leans
-// STEER_AXIS times as far the other way, so a trembling or slanted push does
-// not stutter or press a key next to the one meant.
-const STEER_FULL = 60;
-const STEER_RELEASE = 6;
+// strip. Its centre is where the finger first touched, and stays there: going
+// back the other way means passing back through it, as on a real joystick.
+// A push changes axis only once it leans STEER_AXIS times as far the other
+// way, so a slanted push does not press a key next to the one meant.
 const STEER_AXIS = 1.4;
 
 // Pointer traffic waits while the connection to Home Assistant still has more
@@ -1555,7 +1552,8 @@ class LgTvMiniRemote extends HTMLElement {
    *
    * The phone vibrates, because the eyes are on the TV: that one tick is what
    * says the next push presses arrow keys instead of moving the pointer.
-   * Where the finger is now is the centre it is pushed from.
+   * Where the finger first touched is the centre it is pushed from, for all
+   * of the stroke.
    */
   _startSteer(stroke) {
     const finger = this._fingers.get(stroke.id);
@@ -1569,24 +1567,17 @@ class LgTvMiniRemote extends HTMLElement {
     // Under the finger's own dot.
     finger.dot.before(compass);
 
-    stroke.steer = { node: compass, compass, x0: finger.x, y0: finger.y, dir: null, speed: 0, timer: 0 };
-    this._placeDot({ x: finger.x, y: finger.y, box: finger.box, dot: compass });
+    stroke.steer = { node: compass, compass, x0: stroke.x0, y0: stroke.y0, dir: null, timer: 0 };
+    this._placeDot({ x: stroke.x0, y: stroke.y0, box: finger.box, dot: compass });
+    // The finger may have crept a few pixels while it held.
+    this._moveSteer(stroke.steer, finger);
     window.dispatchEvent(new CustomEvent("haptic", { detail: "medium" }));
   }
 
-  /** The steering finger moves: work out which way it pushes, and how far. */
+  /** The steering finger moves: work out which way it pushes. */
   _moveSteer(steer, finger) {
-    let x = finger.x - steer.x0;
-    let y = finger.y - steer.y0;
-    const far = Math.hypot(x, y);
-    if (far > STEER_FULL) {
-      // The centre comes along, staying STEER_FULL behind the finger.
-      x *= STEER_FULL / far;
-      y *= STEER_FULL / far;
-      steer.x0 = finger.x - x;
-      steer.y0 = finger.y - y;
-      this._placeDot({ x: steer.x0, y: steer.y0, box: finger.box, dot: steer.compass });
-    }
+    const x = finger.x - steer.x0;
+    const y = finger.y - steer.y0;
 
     const across = Math.abs(x);
     const along = Math.abs(y);
@@ -1596,7 +1587,7 @@ class LgTvMiniRemote extends HTMLElement {
 
     const push = sideways ? across : along;
     let dir = null;
-    if (push >= (steer.dir ? STEER_RELEASE : STRIP_DEAD)) {
+    if (push >= (steer.dir ? ARROW_RELEASE : ARROW_DEAD)) {
       if (sideways) dir = x > 0 ? "right" : "left";
       else dir = y > 0 ? "down" : "up";
     }
@@ -1604,23 +1595,21 @@ class LgTvMiniRemote extends HTMLElement {
     for (const icon of steer.compass.children) {
       icon.classList.toggle("on", icon.classList.contains(dir));
     }
-    this._pushArrow(steer, dir, (push - STRIP_DEAD) / (STEER_FULL - STRIP_DEAD));
+    this._pushArrow(steer, dir);
   }
 
   /** The steering finger lifts: the presses stop. */
   _endSteer(steer) {
-    this._pushArrow(steer, null, 0);
+    this._pushArrow(steer, null);
     steer.compass.remove();
   }
 
   /**
    * Point a joystick, the strip or a steering finger, at an arrow key, or at
    * nothing. A new direction presses at once and starts the repeats; nothing
-   * stops them. `speed`, from 0 to 1, is read at every press, so pushing
-   * further speeds them up while they run.
+   * stops them.
    */
-  _pushArrow(stick, dir, speed) {
-    stick.speed = Math.min(1, Math.max(0, speed));
+  _pushArrow(stick, dir) {
     if (dir === stick.dir) return;
     stick.dir = dir;
     clearTimeout(stick.timer);
@@ -1629,7 +1618,7 @@ class LgTvMiniRemote extends HTMLElement {
 
   /**
    * Press the key a joystick points at, and come back for the next press
-   * after a wait that shrinks as the push grows. A repeat that finds the TV
+   * ARROW_REPEAT_MS later. A repeat that finds the TV
    * still busy with an earlier press is skipped, so that letting go stops the
    * TV too.
    *
@@ -1642,8 +1631,7 @@ class LgTvMiniRemote extends HTMLElement {
       this._press(PAD_KEYS.find((key) => key.id === stick.dir), stick.node, null);
     }
     this._airIdle();
-    const wait = STRIP_SLOW_MS - (STRIP_SLOW_MS - STRIP_FAST_MS) * stick.speed;
-    stick.timer = setTimeout(() => this._pressArrow(stick, true), wait);
+    stick.timer = setTimeout(() => this._pressArrow(stick, true), ARROW_REPEAT_MS);
   }
 
   /** A thumb lands on the strip. */
@@ -1651,13 +1639,14 @@ class LgTvMiniRemote extends HTMLElement {
     const thumb = strip.querySelector(".strip-thumb");
     // How far the grip may follow before it reaches an end of the track.
     const reach = Math.max(0, (strip.clientHeight - thumb.offsetHeight) / 2);
-    this._strip = { id: ev.pointerId, node: strip, thumb, reach, y0: ev.clientY, dir: null, speed: 0, timer: 0 };
+    this._strip = { id: ev.pointerId, node: strip, thumb, reach, y0: ev.clientY, dir: null, timer: 0 };
     strip.classList.add("dragging");
   }
 
   /**
-   * The thumb moves along the strip: the grip follows it, and past STRIP_DEAD
-   * it pushes. Coming back inside stops the presses.
+   * The thumb moves along the strip: the grip follows it, and past ARROW_DEAD
+   * from where it landed it pushes. Coming back to ARROW_RELEASE stops the
+   * presses.
    */
   _moveStrip(ev) {
     const drag = this._strip;
@@ -1666,8 +1655,8 @@ class LgTvMiniRemote extends HTMLElement {
     drag.thumb.style.transform = `translateY(${offset}px)`;
 
     const far = Math.abs(push);
-    const dir = far < STRIP_DEAD ? null : push > 0 ? "down" : "up";
-    this._pushArrow(drag, dir, (far - STRIP_DEAD) / (STRIP_FULL - STRIP_DEAD));
+    const dir = far < (drag.dir ? ARROW_RELEASE : ARROW_DEAD) ? null : push > 0 ? "down" : "up";
+    this._pushArrow(drag, dir);
   }
 
   /** The thumb lifts: the presses stop and the grip springs back. */
@@ -1675,7 +1664,7 @@ class LgTvMiniRemote extends HTMLElement {
     const drag = this._strip;
     if (!drag) return;
     this._strip = null;
-    this._pushArrow(drag, null, 0);
+    this._pushArrow(drag, null);
     drag.node.classList.remove("dragging");
     drag.thumb.style.transform = "";
     if (this._air) this._air.holdUntil = performance.now() + AIR_SETTLE_MS;
