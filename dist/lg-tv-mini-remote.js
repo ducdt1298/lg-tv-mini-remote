@@ -35,7 +35,7 @@
  * active theme.
  */
 
-const VERSION = "1.7.0";
+const VERSION = "1.7.1";
 
 const CARD_TYPE = "lg-tv-mini-remote";
 
@@ -109,15 +109,16 @@ const SCROLL_PX = 120;
 // long list is one held push.
 //
 // The pace is the same however far the push goes: a steady beat is what lets
-// a hand count the steps with the eyes on the TV. Two a second is slower than
-// a TV app can move its focus, YouTube's included, so the TV never falls
-// behind and stops the moment the thumb lets go.
+// a hand count the steps with the eyes on the TV. One press every 0.8 s leaves
+// time to see each step land before the next, and is slower than a TV app can
+// move its focus, YouTube's included, so the TV never falls behind and stops
+// the moment the thumb lets go. Two a second was too quick to follow.
 //
 // A push is let go at ARROW_RELEASE, short of where it began, so a thumb that
 // trembles at the edge of the dead zone does not press twice.
 const ARROW_DEAD = 12;
 const ARROW_RELEASE = 6;
-const ARROW_REPEAT_MS = 500;
+const ARROW_REPEAT_MS = 800;
 
 // Steering, by holding still anywhere on the touchpad and then pushing, is the
 // same joystick in four directions, for a thumb that cannot look for the

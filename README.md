@@ -160,7 +160,7 @@ for the TV's pointer, the one the Magic Remote moves. It works like a laptop's:
 | Drag one finger | Moves the pointer. A slow stroke moves it little, for aiming at a small target; a fast one sends it across the screen. |
 | Tap | Clicks where the pointer is. Right after the arrow keys were used, from the strip or by holding and pushing, it presses **OK** instead. |
 | Hold still for half a second, then push | Presses the arrow key of that direction: **Up**, **Down**, **Left** or **Right**. See [below](#arrow-keys-without-looking). |
-| Push the strip on the right edge | Presses **Down**, or **Up**, with the thumb of the hand holding the phone, like a spring-loaded joystick centred where the thumb landed: a nudge presses once, a push held down keeps pressing, two presses a second however far it is pushed, so the steps can be counted without looking. Let go and it stops. It does not vibrate the phone. |
+| Push the strip on the right edge | Presses **Down**, or **Up**, with the thumb of the hand holding the phone, like a spring-loaded joystick centred where the thumb landed: a nudge presses once, a push held down keeps pressing, one press every 0.8 s however far it is pushed, so the steps can be counted without looking. Let go and it stops. It does not vibrate the phone. |
 | Drag two fingers | Scrolls what is under the pointer, which follows the fingers as a page does on the phone. |
 
 The strip is there for one hand: the thumb that holds the phone reaches the
@@ -178,7 +178,7 @@ wherever it is: hold still anywhere on the touchpad for half a second, until
 the phone vibrates once, then push.
 
 - **It is a joystick, centred where the finger first touched.** A short push
-  presses once. Held there, it keeps pressing, two presses a second however far
+  presses once. Held there, it keeps pressing, one press every 0.8 s however far
   it is pushed, like the strip. The centre stays put: to go the other way, push
   back across it, without lifting. Lift to stop.
 - **A push may lean.** It keeps to the axis it started on until it clearly
